@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+state="$PWD/.local"
+export BS_SOCKET="$state/socket"
+export PGDATA="$state/postgres"
+start_db() {
+  install -d -m 700 "$state" "$BS_SOCKET"
+  if [[ ! -e "$PGDATA/PG_VERSION" ]]; then
+    initdb -U shores -A trust --locale=C --encoding=UTF8 >/dev/null
+  fi
+  if ! pg_ctl status >/dev/null; then
+    pg_ctl -l "$state/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET'" -w start
+  fi
+}
+stop_db() {
+  if [[ -d "$PGDATA" ]] && pg_ctl status >/dev/null; then pg_ctl -m fast -w stop; fi
+}
+case "${1:-up}" in
+  up)
+    start_db
+    cargo build --locked
+    target/debug/black-shores &
+    api=$!
+    trap 'kill "$api" 2>/dev/null || true; wait "$api" || true' EXIT
+    npm --prefix apps/web run dev
+    ;;
+  migrate) start_db; cargo run --locked -- migrate ;;
+  api) start_db; exec cargo run --locked ;;
+  stop) stop_db ;;
+  reset)
+    stop_db
+    if [[ -d "$PGDATA" ]]; then mv "$PGDATA" "$PGDATA.backup.$(date +%s%N)"; fi
+    start_db
+    cargo run --locked -- migrate
+    ;;
+  *) echo "Use tools/dev [up|api|migrate|stop|reset]" >&2; exit 1 ;;
+esac

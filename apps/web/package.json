@@ -1,0 +1,33 @@
+{
+  "name": "@black-shores/web",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.19.1",
+  "scripts": {
+    "dev": "vite dev --host 127.0.0.1",
+    "build": "vite build",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "format": "prettier --write src tests *.ts",
+    "test": "playwright test",
+    "demo": "vite build --config demo.config.ts",
+    "format:check": "prettier --check src tests *.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.3",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "24.19.5",
+    "prettier": "3.10.3",
+    "prettier-plugin-svelte": "4.2.0",
+    "svelte": "5.61.0",
+    "svelte-check": "4.8.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.3",
+    "vite-plugin-singlefile": "2.3.4"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "@lucide/svelte": "0.577.0"
+  }
+}

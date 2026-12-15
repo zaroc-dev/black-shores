@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 tools/check_docs.py
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+tools/test-db
+cd apps/web
+npm run format:check
+npm run check
+npm run build
+npm run demo
+if [[ -z "${CHROME_BIN:-}" ]] && command -v google-chrome >/dev/null; then
+  export CHROME_BIN
+  CHROME_BIN=$(command -v google-chrome)
+fi
+npm test

@@ -14,6 +14,7 @@ Proposed, transport-independent behavior for the first implementation. Start wit
 | issue.create | project, title, optional scope, parent or epic | issue key and version |
 | issue.list | project, filters, cursor, grouping | grouped board page with parent progress and matching child counts, or flat list |
 | issue.children | parent ID, filters, cursor | child summaries with status, assignee and pending decisions for inline expansion |
+| issue.move | issue ID, expected version, destination status, optional next sibling ID, explicit action and scope version | updated status and position, or unmet action, stale scope or active run conflict |
 | issue.get | issue ID | current context including pending decisions |
 | issue.propose | project, summary, scope and rationale | backlog issue and optional approval request |
 | agent.create | profile definition, optional temporary issue | new identity, active coordinator only |

@@ -1,6 +1,6 @@
 # Working in Black Shores
 
-Read [the brief](docs/product.md), [decision register](docs/adr/README.md) and [build plan](docs/build-plan.md) before changing architecture or starting a slice. Follow the relevant feature spec and its acceptance scenarios. The repository is in design phase. A request to refine the design does not authorize implementation.
+Read [the brief](docs/product.md), [decision register](docs/adr/README.md) and [build plan](docs/build-plan.md) before changing architecture or starting a slice. Follow the relevant feature spec and its acceptance scenarios. The repository contains an interactive prototype and an initial development API. A request to refine the design does not authorize implementation.
 
 ## Decision discipline
 
@@ -18,4 +18,4 @@ Read [the brief](docs/product.md), [decision register](docs/adr/README.md) and [
 
 ## Current checks
 
-Run `python3 tools/check_docs.py` and inspect the diff. When adding the first build tooling, update this section and the README with the actual development, formatting, migration and test commands. Do not document commands as available before they work.
+Enter `nix develop`, install with `npm --prefix apps/web ci` and launch with `tools/dev`. Run `tools/dev migrate` for migrations alone and `tools/dev stop` to stop the database. Format with `cargo fmt` and `npm --prefix apps/web run format`. Run `tools/check` for documentation, lint, isolated database tests, type checks, builds and browser tests. Inspect the diff. See [the README](README.md) for individual commands and the browser prerequisite. Keep the standalone demo and SvelteKit route on the same components.

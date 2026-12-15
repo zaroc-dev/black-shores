@@ -1,0 +1,674 @@
+import {
+  ConflictError,
+  DataSourceError,
+  ValidationError,
+  type ArtifactRecord,
+  type AssignIssueCommand,
+  type BoardSnapshot,
+  type CompleteIssueCommand,
+  type ConflictCode,
+  type ConversationsSnapshot,
+  type CreateIssueCommand,
+  type DataSource,
+  type MoveIssueCommand,
+  type SetPriorityCommand,
+  type SubmitReviewCommand,
+} from './dataSource';
+import {
+  emptyWorkspaceData,
+  type AgentProfile,
+  type Issue,
+  type PendingDecision,
+  type Project,
+  type Revision,
+  type RevisionFile,
+  type RevisionReview,
+  type RunProgress,
+  type Stage,
+  type Thread,
+  type WorkspaceData,
+} from './fixtures';
+
+type ApiStatus = 'backlog' | 'todo' | 'in_progress' | 'blocked' | 'in_review' | 'done' | 'cancelled';
+
+type ApiPriority = 'none' | 'low' | 'medium' | 'high' | 'urgent';
+
+type ApiProject = {
+  id: string;
+  key: string;
+  name: string;
+  version: number;
+};
+
+type ApiProfile = {
+  id: string;
+  name: string;
+};
+
+type ApiIssue = {
+  id: string;
+  key: string;
+  projectKey: string;
+  number: number;
+  title: string;
+  description: string;
+  acceptanceCriteria: string;
+  scopeId: string;
+  status: ApiStatus;
+  priority: ApiPriority;
+  position: number;
+  parentId: string | null;
+  childIds: string[];
+  assignee: { id: string; name: string } | null;
+  blockedReason: string | null;
+  activeRun: boolean;
+  version: number;
+};
+
+type ApiBoardResponse = {
+  project: ApiProject;
+  profiles: ApiProfile[];
+  issues: ApiIssue[];
+};
+
+type ApiRunResponse = {
+  run: RunProgress | null;
+};
+
+type ApiRevision = {
+  id: string;
+  number: number;
+  previousId: string | null;
+  runId: string;
+  producer: string;
+  createdAt: string;
+  summary: string;
+  verdict: 'feedback' | 'reject' | 'request_changes' | 'accept' | null;
+  files: RevisionFile[];
+  reviews: RevisionReview[];
+};
+
+type ApiArtifact = {
+  id: string;
+  issueId: string;
+  issueKey: string;
+  projectKey: string;
+  name: string;
+  kind: 'html' | 'markdown';
+  currentRevisionId: string;
+  revisions: ApiRevision[];
+};
+
+type ApiConversationsResponse = {
+  coordinator: { name: string; online: boolean };
+  primaryId: string;
+  threads: {
+    id: string;
+    kind: 'primary' | 'dedicated';
+    title: string;
+    messages: { role: 'owner' | 'coordinator'; text: string }[];
+  }[];
+};
+
+type ApiDecisionsResponse = {
+  decisions: {
+    id: string;
+    threadId: string;
+    iteration: number;
+    issueKey: string;
+    action: string;
+    consequence: string;
+  }[];
+};
+
+type ApiErrorBody = {
+  error?: string;
+  message?: string;
+  currentVersion?: number;
+  revisionId?: string;
+  currentRevisionId?: string;
+};
+
+const statusFromApi: Record<ApiStatus, Stage> = {
+  backlog: 'Backlog',
+  todo: 'Todo',
+  in_progress: 'In progress',
+  blocked: 'Blocked',
+  in_review: 'In review',
+  done: 'Done',
+  cancelled: 'Cancelled',
+};
+
+const statusToApi: Record<Stage, ApiStatus> = {
+  Backlog: 'backlog',
+  Todo: 'todo',
+  'In progress': 'in_progress',
+  Blocked: 'blocked',
+  'In review': 'in_review',
+  Done: 'done',
+  Cancelled: 'cancelled',
+};
+
+const priorityFromApi: Record<ApiPriority, string> = {
+  none: 'None',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  urgent: 'Urgent',
+};
+
+function priorityToApi(priority?: string): ApiPriority {
+  const normalized = (priority ?? 'none').trim().toLowerCase();
+  if (
+    normalized === 'urgent' ||
+    normalized === 'high' ||
+    normalized === 'medium' ||
+    normalized === 'low' ||
+    normalized === 'none'
+  ) {
+    return normalized;
+  }
+  return 'none';
+}
+
+function verdictFromApi(verdict: ApiRevision['verdict']): string {
+  switch (verdict) {
+    case 'accept':
+      return 'Accepted';
+    case 'request_changes':
+      return 'Changes requested';
+    case 'reject':
+      return 'Rejected';
+    case 'feedback':
+      return 'Feedback';
+    default:
+      return 'Pending';
+  }
+}
+
+function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
+  switch (code) {
+    case 'stale_version':
+      return body.currentVersion !== undefined
+        ? `This record changed elsewhere (now v${body.currentVersion}). Refreshed to the latest state — review before acting again.`
+        : 'This record changed elsewhere. Refreshed to the latest state — review before acting again.';
+    case 'stale_revision':
+      return 'A newer revision arrived while you were reviewing. Refreshed to the latest revision — review before acting again.';
+    case 'idempotency_conflict':
+      return 'That request key conflicted with a different payload. Refreshed to the latest state.';
+    case 'active_run':
+      return 'An active run is in progress and locks this issue. Refreshed to the latest state.';
+    case 'stale_scope':
+      return 'The issue scope changed. Refreshed to the latest scope.';
+    case 'invalid_anchor':
+      return 'The board order changed before your move completed. Refreshed to the latest order.';
+    case 'invalid_transition':
+      return 'That transition is not allowed from the current state. Refreshed to the latest state.';
+    case 'completion_blocked':
+      return 'Cannot complete issue yet: accept current deliverables and resolve open subissues or blockers.';
+    default:
+      return body.message || 'Conflict with current server state. Refreshed to the latest state.';
+  }
+}
+
+function mapProject(p: ApiProject): Project {
+  return {
+    id: p.id,
+    key: p.key,
+    name: p.name,
+    about: '',
+    epics: [],
+    intake: false,
+    mentions: false,
+    delivery: 'Manual review',
+    pinned: true,
+    version: p.version,
+  };
+}
+
+function mapProfile(p: ApiProfile): AgentProfile {
+  return {
+    id: p.id,
+    name: p.name,
+    role: 'Fixture specialist',
+    model: 'Local fixture',
+    env: 'Local sandbox',
+    prompt: 'Deterministic local fixture profile. No external provider calls.',
+    learning: '',
+    active: true,
+  };
+}
+
+function mapRevision(r: ApiRevision): Revision {
+  const latestFeedback = [...(r.reviews ?? [])]
+    .reverse()
+    .find((rev) => rev.feedback.trim().length > 0)?.feedback;
+  return {
+    id: r.id,
+    number: r.number,
+    previousId: r.previousId,
+    runId: r.runId,
+    createdAt: r.createdAt,
+    author: r.producer,
+    detail: r.summary,
+    verdict: verdictFromApi(r.verdict),
+    feedback: latestFeedback ?? '',
+    files: r.files ?? [],
+    reviews: r.reviews ?? [],
+  };
+}
+
+function mapArtifact(a: ApiArtifact): ArtifactRecord {
+  return {
+    id: a.id,
+    issueId: a.issueId,
+    issueKey: a.issueKey,
+    projectKey: a.projectKey,
+    name: a.name,
+    kind: a.kind,
+    currentRevisionId: a.currentRevisionId,
+    revisions: (a.revisions ?? []).map(mapRevision),
+  };
+}
+
+function mapIssues(apiIssues: ApiIssue[]): Issue[] {
+  const sorted = [...apiIssues].sort((a, b) => a.position - b.position || a.number - b.number);
+  const idToKey = new Map(sorted.map((item) => [item.id, item.key]));
+  return sorted.map((item) => ({
+    id: item.id,
+    key: item.key,
+    projectKey: item.projectKey,
+    number: item.number,
+    title: item.title,
+    state: statusFromApi[item.status] ?? 'Backlog',
+    agent: item.assignee?.name ?? '',
+    assigneeId: item.assignee?.id ?? null,
+    priority: priorityFromApi[item.priority] ?? 'None',
+    position: item.position,
+    parent: item.parentId ? (idToKey.get(item.parentId) ?? '') : '',
+    parentId: item.parentId,
+    childIds: item.childIds ?? [],
+    epic: '',
+    description: item.description ?? '',
+    criteria: item.acceptanceCriteria ?? '',
+    scopeId: item.scopeId,
+    blockedReason: item.blockedReason,
+    activeRun: item.activeRun,
+    run: null,
+    version: item.version,
+    artifact: '',
+    type: 'Report',
+    revisions: [],
+    events: [],
+    comments: [],
+  }));
+}
+
+function attachArtifacts(issues: Issue[], artifacts: ArtifactRecord[]): string[] {
+  const byIssueId = new Map<string, ArtifactRecord>();
+  const feed: string[] = [];
+  for (const artifact of artifacts) {
+    if (!byIssueId.has(artifact.issueId)) byIssueId.set(artifact.issueId, artifact);
+    if (!feed.includes(artifact.issueKey)) feed.push(artifact.issueKey);
+  }
+  for (const item of issues) {
+    const artifact = byIssueId.get(item.id);
+    if (!artifact) continue;
+    item.artifact = artifact.name;
+    item.artifactId = artifact.id;
+    item.artifactKind = artifact.kind;
+    item.type = artifact.kind === 'html' ? 'App' : 'Report';
+    item.currentRevisionId = artifact.currentRevisionId;
+    item.revisions = artifact.revisions;
+    const derivedEvents: string[] = [];
+    for (const rev of artifact.revisions) {
+      derivedEvents.unshift(`${rev.author} submitted v${rev.number ?? '?'} · ${rev.detail}`);
+      for (const review of rev.reviews ?? []) {
+        const label =
+          review.verdict === 'accept'
+            ? 'Accepted'
+            : review.verdict === 'request_changes'
+              ? 'Changes requested'
+              : review.verdict === 'reject'
+                ? 'Rejected'
+                : 'Feedback';
+        derivedEvents.unshift(
+          `${label} · v${rev.number ?? '?'}${review.feedback ? ' · ' + review.feedback : ''}`,
+        );
+      }
+    }
+    item.events = derivedEvents;
+  }
+  return feed;
+}
+
+function mapThreads(resp: ApiConversationsResponse): Thread[] {
+  return (resp.threads ?? []).map((t) => {
+    const turns: { text: string; reply: string }[] = [];
+    for (const msg of t.messages ?? []) {
+      if (msg.role === 'owner') {
+        turns.push({ text: msg.text, reply: '' });
+      } else if (turns.length && !turns[turns.length - 1].reply) {
+        turns[turns.length - 1].reply = msg.text;
+      } else {
+        turns.push({ text: '', reply: msg.text });
+      }
+    }
+    return {
+      id: t.id,
+      kind: t.kind,
+      title: t.title,
+      archived: false,
+      draft: '',
+      turns,
+      messages: t.messages ?? [],
+    };
+  });
+}
+
+export class HttpDataSource implements DataSource {
+  readonly kind = 'http' as const;
+  private fileCache = new Map<string, string>();
+
+  private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...init,
+        headers: {
+          Accept: 'application/json',
+          ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(init?.headers ?? {}),
+        },
+      });
+    } catch (err) {
+      throw new DataSourceError(
+        err instanceof Error ? `Network error: ${err.message}` : 'Unable to reach local API.',
+        0,
+        'network_error',
+      );
+    }
+
+    if (response.ok) {
+      return (await response.json()) as T;
+    }
+
+    let body: ApiErrorBody = {};
+    try {
+      body = (await response.json()) as ApiErrorBody;
+    } catch {
+      // Non-JSON error response
+    }
+
+    if (response.status === 409) {
+      const knownCodes: ConflictCode[] = [
+        'stale_version',
+        'stale_revision',
+        'idempotency_conflict',
+        'active_run',
+        'stale_scope',
+        'invalid_anchor',
+        'invalid_transition',
+        'completion_blocked',
+      ];
+      const code: ConflictCode = knownCodes.includes(body.error as ConflictCode)
+        ? (body.error as ConflictCode)
+        : 'conflict';
+      throw new ConflictError(code, conflictMessage(code, body), {
+        currentVersion: body.currentVersion,
+        revisionId: body.revisionId,
+        currentRevisionId: body.currentRevisionId,
+      });
+    }
+
+    if (response.status === 400 || response.status === 403 || response.status === 404) {
+      throw new ValidationError(
+        body.message || body.error || `Request rejected (${response.status}).`,
+        response.status,
+        body.error || 'invalid_input',
+      );
+    }
+
+    throw new DataSourceError(
+      body.message || body.error || `Server error (${response.status}).`,
+      response.status,
+      body.error || 'server_error',
+    );
+  }
+
+  async checkReady(): Promise<string> {
+    try {
+      const res = await fetch('/api/ready');
+      if (res.ok && (await res.text()) === 'ready') return 'PostgreSQL ready';
+      return 'API unavailable';
+    } catch {
+      return 'API unreachable';
+    }
+  }
+
+  async loadProjectBoard(projectKey: string): Promise<BoardSnapshot> {
+    const resp = await this.requestJson<ApiBoardResponse>(
+      `/api/projects/${encodeURIComponent(projectKey)}/board`,
+    );
+    return {
+      project: mapProject(resp.project),
+      profiles: (resp.profiles ?? []).map(mapProfile),
+      issues: mapIssues(resp.issues ?? []),
+    };
+  }
+
+  async loadIssue(issueId: string): Promise<Issue | null> {
+    try {
+      const resp = await this.requestJson<ApiIssue | { issue: ApiIssue }>(
+        `/api/issues/${encodeURIComponent(issueId)}`,
+      );
+      const raw = 'issue' in resp ? resp.issue : resp;
+      return mapIssues([raw])[0] ?? null;
+    } catch (err) {
+      if (err instanceof ValidationError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  async loadIssueRun(issueId: string): Promise<RunProgress | null> {
+    const resp = await this.requestJson<ApiRunResponse>(
+      `/api/issues/${encodeURIComponent(issueId)}/run`,
+    );
+    return resp.run ?? null;
+  }
+
+  async loadArtifacts(issueId?: string): Promise<ArtifactRecord[]> {
+    const path = issueId ? `/api/issues/${encodeURIComponent(issueId)}/artifacts` : '/api/artifacts';
+    const resp = await this.requestJson<{ artifacts: ApiArtifact[] }>(path);
+    return (resp.artifacts ?? []).map(mapArtifact);
+  }
+
+  async loadRevisionFileText(url: string): Promise<string> {
+    const cached = this.fileCache.get(url);
+    if (cached !== undefined) return cached;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new DataSourceError(`Failed to load revision file (${res.status})`, res.status);
+    }
+    const text = await res.text();
+    this.fileCache.set(url, text);
+    return text;
+  }
+
+  async loadConversations(): Promise<ConversationsSnapshot> {
+    const resp = await this.requestJson<ApiConversationsResponse>('/api/conversations');
+    return {
+      coordinatorName: resp.coordinator?.name || 'Shorekeeper',
+      online: Boolean(resp.coordinator?.online),
+      primaryId: resp.primaryId || resp.threads?.[0]?.id || 'primary',
+      threads: mapThreads(resp),
+    };
+  }
+
+  async loadDecisions(): Promise<PendingDecision[]> {
+    const resp = await this.requestJson<ApiDecisionsResponse>('/api/decisions');
+    return (resp.decisions ?? []).map((d) => ({
+      id: d.id,
+      key: d.issueKey,
+      threadId: d.threadId,
+      title: d.action,
+      context: d.issueKey.split('-')[0],
+      message: d.consequence,
+      iteration: d.iteration,
+      outcome: d.consequence,
+      resolved: '',
+      readOnly: true,
+    }));
+  }
+
+  async loadWorkspace(): Promise<WorkspaceData> {
+    const data = emptyWorkspaceData();
+    const [projectsResp, artifacts, conversations, decisions] = await Promise.all([
+      this.requestJson<{ projects: ApiProject[] }>('/api/projects'),
+      this.loadArtifacts(),
+      this.loadConversations(),
+      this.loadDecisions(),
+    ]);
+
+    const boards = await Promise.all(
+      (projectsResp.projects ?? []).map((p) => this.loadProjectBoard(p.key)),
+    );
+
+    const profileMap = new Map<string, AgentProfile>();
+    const allIssues: Issue[] = [];
+    const projects: Project[] = [];
+
+    for (const board of boards) {
+      projects.push(board.project);
+      for (const profile of board.profiles) {
+        if (profile.id && !profileMap.has(profile.id)) {
+          profileMap.set(profile.id, profile);
+        }
+      }
+      allIssues.push(...board.issues);
+    }
+
+    const feed = attachArtifacts(allIssues, artifacts);
+    const projectNameByKey = new Map(projects.map((p) => [p.key, p.name]));
+
+    data.coordinatorName = conversations.coordinatorName;
+    data.online = conversations.online;
+    data.primary = conversations.primaryId;
+    data.threads = conversations.threads.length ? conversations.threads : data.threads;
+    data.projects = projects;
+    data.agents = Array.from(profileMap.values());
+    data.issues = allIssues;
+    data.feed = feed;
+    data.pending = decisions.map((d) => ({
+      ...d,
+      context: projectNameByKey.get(d.context) ?? d.context,
+    }));
+
+    return data;
+  }
+
+  async createIssue(cmd: CreateIssueCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/projects/${encodeURIComponent(cmd.projectKey)}/issues`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          title: cmd.title,
+          description: cmd.description ?? '',
+          acceptanceCriteria: cmd.acceptanceCriteria ?? '',
+          priority: priorityToApi(cmd.priority),
+          parentId: cmd.parentId ?? null,
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async moveIssue(cmd: MoveIssueCommand): Promise<Issue> {
+    const payload: Record<string, unknown> = {
+      idempotencyKey: cmd.idempotencyKey,
+      expectedVersion: cmd.expectedVersion,
+      status: statusToApi[cmd.status],
+      nextSiblingId: cmd.nextSiblingId ?? null,
+      action: cmd.action,
+      scopeId: cmd.scopeId ?? '',
+    };
+    if (cmd.reason !== undefined) payload.reason = cmd.reason;
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/move`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async setPriority(cmd: SetPriorityCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/priority`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          priority: priorityToApi(cmd.priority),
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async assignIssue(cmd: AssignIssueCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/assign`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          profileId: cmd.profileId,
+          scopeId: cmd.scopeId ?? '',
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async submitReview(cmd: SubmitReviewCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/reviews`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          revisionId: cmd.revisionId,
+          verdict: cmd.verdict,
+          feedback: cmd.feedback.trim(),
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async completeIssue(cmd: CompleteIssueCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/complete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+}
+
+export function createHttpDataSource(): HttpDataSource {
+  return new HttpDataSource();
+}
