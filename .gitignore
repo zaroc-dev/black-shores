@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.direnv/
+result
+result-*
+/.local/
+__pycache__/

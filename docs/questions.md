@@ -1,0 +1,21 @@
+# Open questions
+
+These are proposals, not owner decisions. Resolve each before the indicated behavior ships.
+
+| When | Decision | Working suggestion |
+| --- | --- | --- |
+| First board | What counts as complete for a parent issue? | Explicit completion after all required children and current deliverables pass review. Allow an explained owner override |
+| First schema | Keep a single implicit workspace or expose multiple workspaces? | [ADR-0008](adr/0008-workspace.md) proposes one automatic workspace. Revisit multiple only for separate ownership or access requirements |
+| First worker | What isolation is available on the Ubuntu host? | Run the [Nixpak and Bubblewrap trial](specs/environments.md) including shell hooks, runtime confinement and previews. Keep untrusted execution disabled until verified |
+| Remote access | How does the owner sign in and reach previews? | Private access initially, authenticated browser sessions and a separate preview origin |
+| Delivery | How should the owner vary automation on a single issue? | Show the project default and allow an explicit selection among permitted workflows. See [F3](specs/delivery.md#f3--delivery-workflows) |
+| First Git workflow | Which branches and PRs should the forge see? | Keep child worktrees local by default. Publish one integrated issue branch and PR when authorized. Allow separate delivery for independently reviewable subissues |
+| Review storage | How long should relaunch inputs survive after review? | Retain them across iterations. Expose disk usage and expiry before cleanup |
+| Preview state | Should an older revision restore its previous test data? | Start with fresh seeded fixtures and make any snapshot restoration explicit |
+| Preview client | Does a full browser improve the review workflow? | Trial an isolated frame, optional element picker and separate tab before choosing |
+| Preview services | Can the worker reuse devenv in the chosen sandbox? | Test [ADR-0017](adr/0017-preview-services.md) with two concurrent revisions |
+| Coordinator | How should expanded scope and budget escalation be handled? | Ask on material changes, show a scope diff and disallow automatic paid fallback |
+| Forge sync | Does assignment authorize work or only intake? | Import immediately and apply per-project start policy. Treat mentions as requests subject to actor checks |
+| Forge sync | Should an upstream close stop an active run? | Suspend further dispatch and ask about ongoing work |
+| Automations | Where should recurring work appear? | Group routine occurrences in automation history by default. Keep results in Artifacts, decisions in Inbox and let the owner pin work to the board |
+| Distribution | Which license and public name are appropriate? | Keep Black Shores as the working name and defer licensing until distribution |

@@ -1,0 +1,191 @@
+<div id="bs-home">
+<style>
+#bs-home{--sea:#95d8ff;--ink:#090d14;--line:#25303b;--fog:#98a6b8;--sheet:#111720;--snow:#e9eff6;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:var(--snow);color-scheme:dark;container-type:inline-size}
+#bs-home *{box-sizing:border-box}
+#bs-home [hidden]{display:none!important}
+#bs-home .scene{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 50% 25%,#11253870,transparent 48%),var(--ink);min-height:568px;padding:16px 21px 98px;border-radius:var(--radius,12px)}
+#bs-home button,#bs-home textarea{font:inherit;background:none;border:0;color:inherit;padding:0}
+#bs-home button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,color .15s;border-radius:8px}
+#bs-home button:hover{background:#ffffff0c;color:white}
+#bs-home button:focus-visible{outline:2px solid var(--sea);outline-offset:2px}
+#bs-home .top,#bs-home .h,#bs-home .bar{display:flex;align-items:center;justify-content:space-between}
+#bs-home .brand{display:flex;align-items:center;gap:11px;font-size:14px;letter-spacing:-.3px;font-weight:550}
+#bs-home .icon{height:34px;width:34px;position:relative;color:#c1ceda}
+#bs-home .inbox{border:1px solid var(--line);background:#10161e}
+#bs-home .inbox:after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--sea);box-shadow:0 0 0 2px var(--sheet)}
+#bs-home .ico{width:17px;height:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+#bs-home main{width:min(100%,552px);margin:38px auto 0}
+#bs-home .emblem{display:block;width:182px;margin:auto;height:102px;overflow:visible}
+#bs-home h1{font-size:clamp(23px,4cqw,29px);font-weight:500;line-height:1.25;letter-spacing:-1.1px;text-align:center;margin:3px 0 24px}
+#bs-home form{background:linear-gradient(115deg,#161f2b,#101620);border:1px solid #334455;box-shadow:0 8px 32px #0003,inset 0 1px #ffffff04;border-radius:17px;padding:16px 13px 10px}
+#bs-home form:focus-within{border-color:var(--sea)}
+#bs-home textarea{display:block;padding:0 5px;width:100%;outline:none;resize:none;min-height:44px;font-size:15px;line-height:1.4}
+#bs-home textarea::placeholder{color:var(--fog);opacity:1}
+#bs-home .bar{gap:4px;color:var(--fog);margin-top:5px}
+#bs-home .context{font-size:12px;padding:6px 9px;gap:6px}
+#bs-home .context svg{width:14px}
+#bs-home .send{background:var(--sea);color:#082136;border-radius:10px;width:34px;height:34px;margin-left:auto}
+#bs-home .send:hover{background:#caf0ff;color:#061a27}
+#bs-home .feed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px;margin:28px 3px 0}
+#bs-home .h{padding:0 5px 8px;border-bottom:1px solid #ffffff0f;margin-bottom:5px}
+#bs-home .h button{justify-content:space-between;font-size:13px;font-weight:550;letter-spacing:-.15px;width:100%;padding:2px 0}
+#bs-home .h svg{width:14px;color:#7e90a3}
+#bs-home .item{width:100%;justify-content:flex-start;text-align:left;gap:10px;padding:8px 5px;line-height:1.4;font-size:13px}
+#bs-home .item .mark{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:8px;color:var(--sea);background:#142433}
+#bs-home .item .mark.violet{background:#211e33;color:#c2b9fc}
+#bs-home .item .mark.amber{color:#efc384;background:#2c231b}
+#bs-home .item .mark.green{color:#83d8c2;background:#102822}
+#bs-home .item small{display:block;color:var(--fog);font-size:11.5px;margin-top:2px}
+#bs-home .water{width:100%;height:101px;position:absolute;bottom:0;left:0;z-index:-1;pointer-events:none}
+#bs-home .mask{position:absolute;inset:0;z-index:3;display:flex;justify-content:flex-end;background:#04080e8a;backdrop-filter:blur(3px)}
+#bs-home .mask.left{justify-content:flex-start}
+#bs-home aside{width:min(340px,96%);padding:19px;background:#0e141d;border-left:1px solid var(--line);overflow:auto}
+#bs-home .left aside{border-right:1px solid var(--line);width:min(258px,94%);padding:13px 17px}
+#bs-home h2{margin:0;font-size:16px;font-weight:550}
+#bs-home .pane{margin-top:15px}
+#bs-home .pane p,#bs-home .answer{color:#b6c4d2;line-height:1.6;font-size:13px;overflow-wrap:anywhere}
+#bs-home .pane h3{margin:15px 6px 5px;font-weight:500;font-size:11px;color:var(--fog);text-transform:uppercase;letter-spacing:.08em}
+#bs-home .nav{display:flex;width:100%;justify-content:flex-start;gap:10px;font-size:13px;padding:6px 8px;color:#c6d1de}
+#bs-home .nav.active{color:var(--sea);background:#172536}
+#bs-home .answer{margin:0 0 14px;padding:14px 16px;background:var(--sheet);border-radius:12px}
+#bs-home .answer strong{font-weight:550;color:var(--sea)}
+#bs-home .answer p{margin:5px 0}#bs-home .answer button{margin:6px 6px 0 0}#bs-home h1{overflow-wrap:anywhere}
+#bs-home .answer button,#bs-home .pane .action{color:var(--sea);font-size:12px;padding:6px 8px;background:#142433}
+#bs-home .file{color:var(--sea);font-size:12px;padding:0 6px 7px;overflow-wrap:anywhere}
+@container(max-width:530px){#bs-home .scene{padding:12px 15px 72px}#bs-home main{margin-top:22px}#bs-home .feed{grid-template-columns:1fr;gap:18px;margin-top:24px}#bs-home textarea{font-size:16px}#bs-home .emblem{height:87px}#bs-home .water{height:70px}}
+</style>
+<section class="scene" aria-label="Black Shores home">
+<header class="top"><div class="brand"><button class="icon" aria-label="Open navigation" data-open="Navigation" data-i="menu"></button>Black Shores</div><button class="icon inbox" aria-label="Inbox, two pending" data-open="Inbox" data-i="inbox"></button></header>
+<main>
+<svg viewBox="0 0 182 102" class="emblem" aria-hidden="true">
+<defs>
+<linearGradient id="bs-wing" x2="1" y2="1"><stop stop-color="#ecfeff"/><stop offset=".38" stop-color="#73ccff"/><stop offset=".75" stop-color="#467bd1"/><stop offset="1" stop-color="#151b4e"/></linearGradient>
+<radialGradient id="bs-glow"><stop stop-color="#398be6" stop-opacity=".24"/><stop offset="1" stop-color="#2377d3" stop-opacity="0"/></radialGradient>
+<g id="bs-half">
+<path d="M90 53Q77 32 48 24Q49 49 69 55L88 58Z" fill="url(#bs-wing)"/>
+<path d="M48 24L89 56 70 49Z" fill="#d7f8ff" opacity=".8"/>
+<path d="M48 24L63 47 70 49Z" fill="#4a9ee3"/>
+<path d="M89 57L67 54 62 76 76 70Z" fill="url(#bs-wing)"/>
+<path d="M62 76L74 57 88 57Z" fill="#6fbaff"/>
+<path d="M89 58L72 82 75 69Z" fill="#8bd8ff"/>
+<path d="M89 55Q88 41 80 37M50 24Q77 29 90 53" fill="none" stroke="#baecff" stroke-width=".65"/>
+</g></defs>
+<ellipse cx="91" cy="52" rx="90" ry="64" fill="url(#bs-glow)"/>
+<g fill="none" stroke="#84c9ff" stroke-width=".55" opacity=".42"><ellipse cx="91" cy="54" rx="67" ry="21" transform="rotate(-17 91 54)"/><circle cx="91" cy="53" r="44" stroke-dasharray="1 4"/></g>
+<use href="#bs-half"/><use href="#bs-half" transform="translate(182 0) scale(-1 1)"/>
+<path d="M91 39L93 55 91 69 89 55Z M91 7L92 13 98 14 92 15 91 21 90 15 84 14 90 13Z M146 63l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z" fill="#ddf8ff"/>
+<g fill="#a5daff"><circle cx="26" cy="42" r="1.2"/><circle cx="58" cy="86" r=".8"/><circle cx="36" cy="69" r="1.5"/><circle cx="155" cy="34" r="1.4"/><circle cx="117" cy="13" r="1"/></g>
+</svg>
+<h1>Good evening, Zaroc.</h1>
+<div class="answer" aria-live="polite" hidden><strong>Shorekeeper</strong><p></p><button type="button" data-open="Inbox">View pending</button></div>
+<form><textarea rows="2" aria-label="Message Shorekeeper" placeholder="Ask Shorekeeper anything…"></textarea>
+<div class="file" hidden></div>
+<div class="bar"><input type="file" hidden><button type="button" class="icon" data-attach aria-label="Attach a file" data-i="clip"></button><button type="button" class="context" data-open="Choose context"><span data-i="layers"></span><span class="scope">All projects</span><span data-i="down"></span></button><button class="send" aria-label="Send message" data-i="up"></button></div></form>
+<div class="feed"><section><div class="h"><button data-open="Artifacts">Recent artifacts <span data-i="right"></span></button></div><div class="recent"></div></section><section><div class="h"><button data-open="Inbox">Pending <span data-i="right"></span></button></div><div class="pending"></div></section></div>
+</main>
+<svg class="water" viewBox="0 0 720 125" preserveAspectRatio="none" aria-hidden="true"></svg>
+<div class="mask" hidden><aside aria-label="Details"><div class="top"><h2></h2><button class="icon" aria-label="Close panel" data-i="close" data-close></button></div><div class="pane"></div></aside></div>
+</section>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('bs-home'), q=s=>root.querySelector(s), mask=q('.mask'), pane=q('.pane'), input=q('textarea');
+const paths={
+menu:'M3 6h18M3 12h15M3 18h18',inbox:'M2 13l4-9h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM2 13h6l2 3h4l2-3h6',
+clip:'M19 11L11 19a5 5 0 0 1-7-7L14 2a3.5 3.5 0 0 1 5 5L9 17a2 2 0 0 1-3-3l9-9',
+layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',down:'M7 10l5 5 5-5',up:'M12 20V4m-7 7 7-7 7 7',right:'M9 6l6 6-6 6',close:'M6 6l12 12M18 6L6 18',
+app:'M3 4h18v16H3zM3 9h18M9 9v11',box:'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7 5l9 5',
+git:'M6 4v11m0 0a3 3 0 1 1 0 6 3 3 0 1 1 0-6M6 8a3 3 0 1 1 0-6 3 3 0 1 1 0 6M6 10c0 5 12 0 12 6m0 0a3 3 0 1 1 0 6 3 3 0 1 1 0-6',
+power:'M12 2v10M6 5a9 9 0 1 0 12 0',home:'M3 10l9-8 9 8v11h-7v-7h-4v7H3z',chat:'M3 4h18v13H9l-6 4Z',check:'M4 13l5 5L20 6',folder:'M2 5h8l2 3h10v12H2z',circle:'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M12 8v8M8 12h8'
+};
+const icon=k=>'<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="'+paths[k]+'"/></svg>';
+root.querySelectorAll('[data-i]').forEach(x=>x.innerHTML=icon(x.dataset.i));
+q('.water').innerHTML=Array.from({length:27},(_,i)=>'<path d="M-5 '+(23+i*3.7)+' C116 '+(40+i*1.6)+' 170 '+(156-i*.9)+' 326 '+(108+i*1.9)+' S585 '+(93+i*3.4)+' 725 '+(14+i*4.2)+'" stroke="#62bbff" stroke-width=".66" opacity="'+(.07+.07*Math.cos(i/6))+'" fill="none"/>').join('');
+const rows=[
+['Dashboard preview','Black Shores · 12 min ago','app','','The new sidebar and responsive project board are ready to try in revision 3.'],
+['Router wall mount','Workshop · 1 hr ago','box','violet','The revised mount has wider mounting holes and rounded corners.'],
+['Merge PR #142','Black Shores · BS-42 · v3','git','amber','The checks passed. Merge the reviewed dashboard changes into main? This approval applies only to revision 3.'],
+['Wake desktop','Workshop · WS-8 · v2','power','green','Shorekeeper needs the desktop GPU to render the revised wall mount. Allow one wake-up for this iteration?']
+];
+const btn=(label,fn,cls='nav')=>{let b=document.createElement('button');b.type='button';b.className=cls;b.textContent=label;b.onclick=fn;return b};
+let pending=[2,3],returnTo;
+function list(host,ids){host.replaceChildren();ids.forEach(i=>{let [name,desc,key,color]=rows[i];let b=btn(name,()=>detail(i),'item');b.innerHTML='<span class="mark '+color+'">'+icon(key)+'</span><span>'+name+'<small>'+desc+'</small></span>';host.append(b)});if(!ids.length)host.textContent='All caught up.'}
+function refresh(){list(q('.recent'),[0,1]);list(q('.pending'),pending);q('.inbox').classList.toggle('empty',!pending.length);q('.inbox').setAttribute('aria-label','Inbox, '+pending.length+' pending')}
+function close(){mask.hidden=true;if(returnTo?.isConnected)returnTo.focus();else input.focus()}
+function show(name){if(mask.hidden)returnTo=document.activeElement;mask.hidden=false;mask.classList.toggle('left',name==='Navigation');q('h2').textContent=name;pane.replaceChildren();q('[data-close]').focus()}
+function note(t){const p=document.createElement('p');p.textContent=t;pane.append(p)}
+function detail(i){const r=rows[i];show(r[0]);note(r[1]);note(r[4]);if(i>1){
+for(const choice of ['Approve once','Decline'])pane.append(btn(choice,()=>{pending=pending.filter(n=>n!==i);refresh();open('Inbox')},'action'));
+pane.append(btn('Back to inbox',()=>open('Inbox')))}
+pane.append(btn('Discuss with Shorekeeper',()=>{switchTo(topics[i%2]);if(!input.value)input.value='Tell me more about '+r[0]+'.';input.focus()}))}
+const chat=(name,turns=[])=>({name,turns,draft:'',scope:'All projects'});
+let primary=chat('Shorekeeper'),current=primary;
+const archive=[],topics=[chat('Dashboard redesign',[['Make the sidebar narrower and keep the labels visible.','The new preview is ready, and all checks passed. The merge is waiting for your approval.']]),chat('Router wall mount',[['Widen the holes and show me the final render.','The holes are 2 mm wider. The model is ready for a final render on your desktop.']])];
+function thread(i){
+ const topic=topics[i-2];show(topic.name);note(rows[i][1]);
+ topic.turns.forEach(([a,b])=>{note('You · '+a);note('Shorekeeper · '+b)});
+ pane.append(btn('Continue in thread',()=>switchTo(topic),'action'));
+ if(pending.includes(i))pane.append(btn('Review request',()=>detail(i),'action'));
+ pane.append(btn('Back to inbox',()=>open('Inbox'),'action'))
+}
+function history(){
+ show('Conversations');
+ pane.append(btn('Primary · Shorekeeper',()=>switchTo(primary)));
+ topics.forEach(t=>pane.append(btn(t.name,()=>switchTo(t))));
+ archive.forEach((t,i)=>pane.append(btn('Archived · '+(t.turns[0]?.[0]||'Conversation '+(i+1)).slice(0,30),()=>{
+ show('Archived conversation');t.turns.forEach(([a,b])=>{note('You · '+a);note('Shorekeeper · '+b)});pane.append(btn('Back',history,'action'))
+ })));
+}
+function paint(){
+ const box=q('.answer');box.replaceChildren();box.hidden=current===primary&&!current.turns.length;
+ q('h1').textContent=current===primary?'Good evening, Zaroc.':current.name;
+ const log=document.createElement('div');log.style.cssText='max-height:160px;overflow:auto';
+ for(const [a,b] of current.turns){const u=document.createElement('p'),r=document.createElement('p');u.textContent='You · '+a;r.textContent='Shorekeeper · '+b;log.append(u,r)}
+ box.append(log);log.scrollTop=log.scrollHeight;
+ if(current!==primary)box.append(btn('Back to primary',()=>switchTo(primary)));
+ else if(current.turns.length)box.append(btn('Continue in thread',()=>{
+ const turn=current.turns.at(-1),topic=chat(turn[0].slice(0,36),[turn]);topic.scope=q('.scope').textContent;topics.push(topic);switchTo(topic)
+ }));
+ box.append(btn('Conversations',history))
+}
+function switchTo(t){
+ current.draft=input.value;current.scope=q('.scope').textContent;current=t;
+ input.value=t.draft;q('.scope').textContent=t.scope;upload.value='';q('.file').hidden=true;close();paint();input.focus()
+}
+function open(name){
+if(name==='Home'){switchTo(primary);return}if(name==='Shorekeeper'){history();return}
+show(name);
+if(name==='Inbox'){
+note(pending.length?'Pending approvals · '+pending.length:'All caught up.');
+pending.forEach(i=>{
+ const group=document.createElement('section');group.className='request';pane.append(group);
+ const meta=document.createElement('small');meta.textContent=i===2?'BS-42   /   Dashboard redesign   ·   Iteration 3':'WS-8   /   Router wall mount   ·   Iteration 2';group.append(meta);
+ const title=document.createElement('b');title.textContent=rows[i][0];group.append(title);
+ const p=document.createElement('p');p.textContent=rows[i][4];group.append(p);
+ group.append(btn('Review request',()=>detail(i),'action'),btn('Open thread',()=>thread(i),'action'));
+});return}
+if(name==='Artifacts'){list(pane,[0,1]);return}
+if(name==='Choose context'){for(const s of ['All projects','Black Shores','Workshop','University'])pane.append(btn(s,()=>{q('.scope').textContent=s;close();input.focus()},'nav'+(q('.scope').textContent===s?' active':'')));return}
+if(name==='Navigation'){q('h2').textContent='Black Shores';for(const [heading,items] of Object.entries({'':['Home','Inbox','Shorekeeper','My issues','Artifacts'],Projects:['All projects','Black Shores','University','Workshop'],Intelligence:['Agents','Skills','Knowledge','Automations'],Infrastructure:['Workers','Environments','Integrations','Credentials'],' ':['Settings']})){
+if(heading.trim()){const h=document.createElement('h3');h.textContent=heading;pane.append(h)}
+for(const item of items){const b=btn(item,()=>open(item),'nav'+(item==='Home'?' active':''));b.insertAdjacentHTML('afterbegin',icon(({Home:'home',Inbox:'inbox',Shorekeeper:'chat',Artifacts:'box','My issues':'check'})[item]||(heading==='Projects'?'folder':'layers')));pane.append(b)}}return}
+if(['All projects','Black Shores','Workshop','University'].includes(name)){pane.append(btn('Use as prompt context',()=>{q('.scope').textContent=name;close();input.focus()},'action'));return}
+note('This view is outside the home concept.');pane.append(btn('Back to navigation',()=>open('Navigation'),'action'))
+}
+root.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>open(b.dataset.open));
+q('[data-close]').onclick=close;mask.onclick=e=>{if(e.target===mask)close()};
+root.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+const upload=q('input[type=file]');q('[data-attach]').onclick=()=>upload.click();upload.onchange=()=>{q('.file').hidden=!upload.files.length;q('.file').textContent=upload.files[0]?.name||''};
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();q('form').requestSubmit()}};
+q('form').onsubmit=e=>{e.preventDefault();if(!input.value.trim()&&!upload.files.length){input.focus();return}
+const message=input.value.trim()||upload.files[0].name;
+if(message==='/new'&&!upload.files.length){
+ if(current!==primary){show('Dedicated thread');note('Return to the primary conversation to use /new.');pane.append(btn('Back to primary',()=>{input.value='';switchTo(primary)},'action'));return}
+ input.value='';archive.unshift(primary);primary=chat('Shorekeeper');switchTo(primary);input.placeholder='New conversation with Shorekeeper…';return
+}
+const reply=/mount|workshop|desktop/i.test(input.value)?'The wall mount is on revision 2. The latest model is in Artifacts.':/dashboard|merge|142/i.test(input.value)?'The dashboard preview is ready. All checks passed on revision 3.':'The dashboard preview and wall mount are ready. '+(pending.length?'Waiting on you: '+pending.map(i=>rows[i][0]).join(' · ')+'.':'You have no pending approvals.');current.turns.push([message,reply]);paint();input.placeholder='Ask Shorekeeper anything…';input.value='';upload.value='';q('.file').hidden=true;input.focus()};
+refresh();
+if(globalThis.Tweak){const options={accent:'#95d8ff',waves:true};const editor=new Tweak({container:root,onChange:()=>{root.style.setProperty('--sea',options.accent);q('.water').style.display=options.waves?'':'none'}});editor.addColorPicker(options,'accent',{label:'Accent',reference:'--sea'});editor.addToggle(options,'waves',{label:'Waves'})}
+})();
+</script>
+<style>#bs-home .request{border-top:1px solid var(--line);padding:16px 0 7px}#bs-home .request small{font-size:11.5px;color:var(--fog);display:block}#bs-home .request b{display:block;font-weight:550;margin-top:8px}#bs-home .request p{margin:4px 0 12px}#bs-home .inbox.empty:after{display:none}#bs-home .pane .action{margin:0 6px 12px 0}#bs-home .context span{display:flex;align-items:center}</style>
