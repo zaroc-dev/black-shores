@@ -67,6 +67,10 @@
       </span>{#if resolved}<small>{item.resolved}</small>{:else}<ChevronRight />{/if}
     </button>
   {:else}<div class="empty row">
-      <Check />{resolved ? 'No resolved requests.' : 'You’re all caught up.'}
+      {#if ui.unloaded}
+        {ui.loadError ? 'Unavailable until the local API responds.' : 'Loading…'}
+      {:else}
+        <Check />{resolved ? 'No resolved requests.' : 'You’re all caught up.'}
+      {/if}
     </div>{/each}
 {/if}

@@ -16,6 +16,7 @@
   import { diffLines, type DiffLine } from './markdown';
   import type { Workspace } from './workspace.svelte';
   import Evidence from './Evidence.svelte';
+  import IssuePlanning, { planningDraft } from './IssuePlanning.svelte';
   import { untrack } from 'svelte';
 
   let { ui }: { ui: Workspace } = $props();
@@ -29,12 +30,26 @@
   const blockingDecision = $derived(
     i ? ui.pending.find((d) => !d.readOnly && d.key === i.key) : undefined,
   );
+  // An archived project rejects planning and anything that starts work. Feedback, accept, reject
+  // and completion on retained evidence stay available.
+  const archived = $derived(i ? ui.archived(i.key) : false);
+  const waitingOn = $derived(i ? ui.openPrerequisites(i) : []);
   const incomplete = $derived(
     children.some((c) => c.state !== 'Done') || Boolean(blockingDecision) || Boolean(i?.blockedReason),
   );
 
   let comment = $state('');
-  let tab = $state(untrack(() => (rev ? 'Preview' : 'Overview')));
+  // Planning states lead with the current requirements and scope, not an older revision's preview.
+  // In review, Done, or a panel opened on a specific revision leads with the evidence.
+  let tab = $state(
+    untrack(() =>
+      rev && (ui.revisionFocus || (i && ['In review', 'Done'].includes(i.state)))
+        ? 'Preview'
+        : 'Overview',
+    ),
+  );
+  // Scope and prerequisite drafts belong to this open panel, so they survive tab switches.
+  let planning = $state(planningDraft());
   let feedback = $state('');
   let mode = $state('');
   let wide = $state(false);
@@ -245,6 +260,13 @@
         </select>{/if}
     </div>
 
+    {#if archived}
+      <p class="panel" role="note">
+        This project is archived. You can still review and complete work; restore it to plan or start
+        work.
+      </p>
+    {/if}
+
     {#if i.activeRun}
       <div class="panel stack run-panel" role="status" aria-live="polite">
         <div class="row">
@@ -266,19 +288,16 @@
     </div>
 
     {#if tab === 'Overview'}
-      <div>
-        <h3>Requirements</h3>
-        <p>{i.description || i.title}</p>
-        {#if i.criteria}<h3>Acceptance criteria</h3>
-          <p>{i.criteria}</p>{/if}
-        {#if i.blockedReason}<h3>Blocker</h3>
-          <p>{i.blockedReason}</p>{/if}
-      </div>
+      <IssuePlanning {ui} {i} bind:draft={planning} />
+      {#if i.blockedReason}<div>
+          <h3>Blocker</h3>
+          <p>{i.blockedReason}</p>
+        </div>{/if}
       <div class="row">
         {#if ui.isHttp}
           <label class="grow">
             Assignee<select
-              disabled={i.activeRun || ['In progress', 'Done'].includes(i.state) || ui.busy}
+              disabled={i.activeRun || ['In progress', 'Done'].includes(i.state) || ui.busy || archived}
               bind:value={chosenProfileId}
             >
               {#each ui.data.agents as a}<option value={a.id ?? a.name}>{a.name}</option>{/each}
@@ -286,7 +305,7 @@
           </label>
           <label class="grow">
             Priority<select
-              disabled={ui.busy}
+              disabled={ui.busy || archived}
               value={i.priority}
               onchange={(e) => void ui.setPriority(i, e.currentTarget.value)}
             >
@@ -296,7 +315,7 @@
         {:else}
           <label class="grow">
             Assignee<select
-              disabled={['In progress', 'In review', 'Done'].includes(i.state)}
+              disabled={['In progress', 'In review', 'Done'].includes(i.state) || archived}
               bind:value={i.agent}
             >
               <option value="">Unassigned</option>{#each ui.data.agents as a}<option>
@@ -305,17 +324,38 @@
             </select>
           </label>
           <label class="grow">
-            Priority<select bind:value={i.priority}>
+            Priority<select disabled={archived} bind:value={i.priority}>
               {#each priorities as p}<option>{p}</option>{/each}
             </select>
           </label>
         {/if}
       </div>
+      {#if !i.parent}
+        {@const project = ui.projectFor(i.key)}
+        <label>
+          Epic<select
+            disabled={ui.busy || Boolean(project.archivedAt) || i.activeRun}
+            value={i.epicId ?? ''}
+            onchange={(e) => {
+              const next = e.currentTarget.value || null;
+              // Show the stored membership until the server confirms the change.
+              e.currentTarget.value = i.epicId ?? '';
+              void ui.setIssueEpic(i, next);
+            }}
+          >
+            <option value="">None</option>
+            {#each project.epics as e (e.id)}<option value={e.id}>{e.title}</option>{/each}
+          </select>
+        </label>
+        {#if children.length}<small>Subissues follow this issue’s epic.</small>{/if}
+      {:else if i.epicId}
+        <p class="inherited">Epic · {i.epic} · inherited from {i.parent}</p>
+      {/if}
       {#if !i.parent}<div class="row">
           <h3>Subissues</h3>
           <button
             class="link push"
-            disabled={i.state === 'Done' || ui.busy}
+            disabled={i.state === 'Done' || ui.busy || archived}
             onclick={() => (ui.drawer = 'New subissue')}
           >
             <Plus />Add subissue
@@ -381,6 +421,17 @@
       {#each feedbackNotes(rev) as note}
         <p class="feedback-note">Feedback on v{rev.number ?? ui.selected + 1} · {note}</p>
       {/each}
+      {#if rev.verdict === 'Accepted' && !latest}
+        <p class="feedback-note" role="note">
+          Earlier revision, kept as history. Only the head revision’s review counts toward completing the
+          issue.
+        </p>
+      {:else if rev.verdict === 'Accepted' && !['In review', 'Done'].includes(i.state)}
+        <p class="feedback-note" role="note">
+          Accepted before the issue left review. Kept as history; it no longer completes the issue — a
+          new run must be reviewed and accepted.
+        </p>
+      {/if}
     {:else if tab === 'Discussion'}
       {#if ui.isHttp && rev?.reviews?.length}
         {#each rev.reviews as r}
@@ -504,13 +555,19 @@
     {/if}
 
     <div class="actions stack">
+      {#if waitingOn.length && ['Backlog', 'Todo', 'Blocked', 'In review'].includes(i.state)}
+        <small role="note">
+          Waiting on {waitingOn.map((p) => p.issue?.key ?? p.id).join(', ')}. The server refuses to
+          authorize, start, request changes or complete until every prerequisite is Done.
+        </small>
+      {/if}
       {#if i.state === 'Backlog'}
         <div class="row wrap">
-          <button class="primary" disabled={ui.busy} onclick={() => void ui.move(i, 'Todo')}>
+          <button class="primary" disabled={ui.busy || archived} onclick={() => void ui.move(i, 'Todo')}>
             Authorize and queue
           </button>
           {#if ui.isHttp && selectedProfile}
-            <button class="secondary" disabled={ui.busy} onclick={run}>
+            <button class="secondary" disabled={ui.busy || archived} onclick={run}>
               <Play />Assign {selectedProfile.name} and start
             </button>
           {/if}
@@ -518,11 +575,11 @@
       {:else if i.state === 'Todo'}
         {#if !ui.isHttp && !i.agent}<p>Choose an assignee in Overview to begin.</p>{/if}
         {#if ui.isHttp}
-          <button class="primary" disabled={!selectedProfile || ui.busy} onclick={run}>
+          <button class="primary" disabled={!selectedProfile || ui.busy || archived} onclick={run}>
             <Play />Assign {selectedProfile?.name || 'specialist'} and start run
           </button>
         {:else}
-          <button class="primary" disabled={!i.agent || ui.busy} onclick={run}>
+          <button class="primary" disabled={!i.agent || ui.busy || archived} onclick={run}>
             <Play />Start {i.revisions.length ? 'next iteration' : 'simulated run'}
           </button>
         {/if}
@@ -537,7 +594,7 @@
           <div class="row wrap">
             <button
               class="secondary"
-              disabled={ui.busy}
+              disabled={ui.busy || archived}
               onclick={() => {
                 i.state = 'Todo';
                 i.events.unshift('Stopped by owner');
@@ -568,11 +625,13 @@
           </small>
         {:else if rev.verdict === 'Rejected'}
           {#if ui.isHttp}
-            <button class="secondary" disabled={!selectedProfile || ui.busy} onclick={run}>
+            <button class="secondary" disabled={!selectedProfile || ui.busy || archived} onclick={run}>
               <Play />Start another attempt
             </button>
           {:else}
-            <button class="secondary" onclick={() => (i.state = 'Todo')}> Queue another attempt </button>
+            <button class="secondary" disabled={archived} onclick={() => (i.state = 'Todo')}>
+              Queue another attempt
+            </button>
           {/if}
         {:else if mode}
           <label>
@@ -587,7 +646,7 @@
               Cancel
             </button><button
               class="primary push"
-              disabled={!feedback.trim() || ui.busy}
+              disabled={!feedback.trim() || ui.busy || (archived && mode === 'Changes requested')}
               onclick={() => void change(mode)}
             >
               {mode === 'Rejected' ? 'Reject revision' : 'Send feedback'}
@@ -606,7 +665,8 @@
               Reject
             </button><button
               class="secondary push"
-              disabled={ui.busy}
+              disabled={ui.busy || archived}
+              title={archived ? 'Requesting changes starts work; restore the project first' : undefined}
               onclick={() => {
                 picking = false;
                 mode = 'Changes requested';
@@ -632,12 +692,17 @@
         </button>
       {:else if i.state === 'Blocked' && (ui.isHttp || !decision)}
         {#if ui.isHttp}
-          <button class="secondary" disabled={ui.busy} onclick={() => void ui.move(i, 'Todo')}>
+          <button
+            class="secondary"
+            disabled={ui.busy || archived}
+            onclick={() => void ui.move(i, 'Todo')}
+          >
             Resolve blocker
           </button>
         {:else}
           <button
             class="secondary"
+            disabled={archived}
             onclick={() => {
               i.state = 'Backlog';
               i.events.unshift('Returned to planning');

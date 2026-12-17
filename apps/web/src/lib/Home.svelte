@@ -25,6 +25,7 @@
   let messages = $state<HTMLDivElement>()!;
   const home = $derived(ui.view === 'Home');
   const coordinatorName = $derived(ui.data.coordinatorName || 'Shorekeeper');
+  const unloadedText = $derived(ui.loadError ? 'Unavailable until the local API responds.' : 'Loading…');
   const linkedDecision = $derived(
     ui.data.pending.find((d) => d.key === ui.chat.id || d.threadId === ui.chat.id),
   );
@@ -200,7 +201,7 @@
                 {i.artifact}<small>{ui.projectFor(i.key).name} <em>·</em> v{i.revisions.length}</small>
               </span>
             </button>
-          {:else}<p>No artifacts yet.</p>{/each}
+          {:else}<p>{ui.unloaded ? unloadedText : 'No artifacts yet.'}</p>{/each}
         </section>
         <section>
           <button class="row caption" onclick={() => ui.inbox()}>
@@ -212,7 +213,7 @@
                 {d.title}<small>{d.context} <em>·</em> Iteration {d.iteration}</small>
               </span>
             </button>
-          {:else}<p>You’re all caught up.</p>{/each}
+          {:else}<p>{ui.unloaded ? unloadedText : 'You’re all caught up.'}</p>{/each}
         </section>
       </div>
     {/if}

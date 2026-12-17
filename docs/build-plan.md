@@ -21,6 +21,8 @@ Build [H1–H4](specs/home.md) with fixture conversations and decisions, then B1
 
 **Exit test.** Automate the [minimal fixture](data-model.md#minimal-fixture) in a browser with all provider connections disabled. Restart the server between feedback and review. Show that neither acceptance nor completion makes an external call.
 
+**Manual planning additions.** Still without a coordinator or profiles: projects, epics, material scope edits and explicit same-project prerequisites. The issue overview shows the current scope, acceptance criteria and prerequisites with their statuses. A scope edit creates a new immutable scope and returns the issue to Backlog, so an earlier acceptance cannot complete it. A prerequisite edit keeps the scope. Open prerequisites block authorization, runs, requested changes and completion on the server. The real-API browser test `apps/web/tests/issue-planning.slice1.spec.ts` covers lost responses and replays, new intents, validation and stale drafts, cycles, blocked dispatch, active-run and archive locks, restart persistence and a narrow screen.
+
 ## 2 · Run real work on the Ubuntu worker
 
 Run the [project shell trial](specs/environments.md) with trusted fixtures before selecting a backend. Implement E2–E4, T2 and the workspace tabs of R1. Pin one global and one project skill. Introduce a worker lease, isolated checkout, controlled preview gateway, event replay, diff, file explorer and debugging timeline. Verify access controls before exposing private data or running untrusted tasks. Add Codex first, then a local Ollama report fixture. Keep a fake for CI.

@@ -1,7 +1,7 @@
 use crate::{commands, connect, fake};
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, RawQuery, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -66,8 +66,44 @@ pub async fn database() -> Result<Client> {
 
 pub fn router() -> Router {
     let mut app = Router::new()
-        .route("/api/projects", get(projects))
+        .route("/api/projects", get(projects).post(create_project))
         .route("/api/projects/{key}", get(project))
+        .route(
+            "/api/projects/{key}/update",
+            post(command).with_state("project.update"),
+        )
+        .route(
+            "/api/projects/{key}/archive",
+            post(command).with_state("project.archive"),
+        )
+        .route(
+            "/api/projects/{key}/restore",
+            post(command).with_state("project.restore"),
+        )
+        .route(
+            "/api/projects/{key}/epics",
+            get(project_epics).post(create_epic),
+        )
+        .route(
+            "/api/epics/{id}/update",
+            post(command).with_state("epic.update"),
+        )
+        .route(
+            "/api/epics/{id}/delete",
+            post(command).with_state("epic.delete"),
+        )
+        .route(
+            "/api/issues/{id}/epic",
+            post(command).with_state("issue.epic"),
+        )
+        .route(
+            "/api/issues/{id}/update",
+            post(command).with_state("issue.update"),
+        )
+        .route(
+            "/api/issues/{id}/dependencies",
+            post(command).with_state("issue.dependencies"),
+        )
         .route("/api/projects/{key}/board", get(board))
         .route("/api/issues/{id}", get(issue))
         .route("/api/issues/{id}/run", get(run))
@@ -99,6 +135,19 @@ async fn command(
     commands::submit(op, &target, body).await.map(Json)
 }
 
+async fn create_project(body: std::result::Result<Json<Value>, JsonRejection>) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    commands::submit("project.create", "", body).await.map(Json)
+}
+
+async fn create_epic(
+    Path(key): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    commands::submit("epic.create", &key, body).await.map(Json)
+}
+
 async fn one(sql: &str, key: &str) -> Reply {
     let c = database().await?;
     Ok(Json(
@@ -106,18 +155,23 @@ async fn one(sql: &str, key: &str) -> Reply {
     ))
 }
 
-async fn projects() -> Reply {
+async fn projects(RawQuery(query): RawQuery) -> Reply {
+    let c = database().await?;
+    let include_archived = match query.as_deref() {
+        None => false,
+        Some("includeArchived=true") => true,
+        Some(_) => return Err(invalid()),
+    };
     Ok(Json(
-        database()
-            .await?
-            .query_one(
-                "SELECT jsonb_build_object('projects',jsonb_agg(doc
-            ORDER BY key DESC))
-            FROM project_json",
-                &[],
-            )
-            .await?
-            .get(0),
+        c.query_one(
+            "SELECT jsonb_build_object('projects', coalesce(jsonb_agg(doc
+            ORDER BY key DESC), '[]'::jsonb))
+            FROM project_json
+            WHERE $1 OR archived_at IS NULL",
+            &[&include_archived],
+        )
+        .await?
+        .get(0),
     ))
 }
 
@@ -125,13 +179,33 @@ async fn project(Path(key): Path<String>) -> Reply {
     one("SELECT doc FROM project_json WHERE key=$1", &key).await
 }
 
+async fn project_epics(Path(key): Path<String>) -> Reply {
+    one(
+        "SELECT jsonb_build_object(
+            'project', p.doc,
+            'epics', coalesce((SELECT jsonb_agg(doc ORDER BY position, id)
+                FROM epic_json WHERE project_key=$1), '[]'::jsonb)
+         )
+         FROM project_json p
+         WHERE p.key=$1",
+        &key,
+    )
+    .await
+}
+
 async fn board(Path(key): Path<String>) -> Reply {
     one(
         "SELECT jsonb_build_object('project',p.doc,'profiles',
-            (SELECT jsonb_agg(jsonb_build_object('id',f.id,'name',a.name))
+            coalesce((SELECT jsonb_agg(jsonb_build_object('id',f.id,'name',a.name)
+            ORDER BY a.name COLLATE \"C\", f.id COLLATE \"C\")
             FROM profile f
-            JOIN actor a ON a.id=f.specialist_actor_id
-            JOIN local_workspace w ON w.id=f.workspace_id),
+            JOIN actor a ON a.id=f.specialist_actor_id AND a.workspace_id=f.workspace_id
+            JOIN local_workspace w ON w.id=f.workspace_id
+            WHERE a.kind='specialist' AND a.disabled_at IS NULL),'[]'::jsonb),
+            'epics',coalesce((SELECT jsonb_agg(doc
+            ORDER BY position,id)
+            FROM epic_json
+            WHERE project_key=$1),'[]'::jsonb),
             'issues',coalesce((SELECT jsonb_agg(doc
             ORDER BY position,id)
             FROM issue_json

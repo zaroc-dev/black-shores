@@ -12,12 +12,15 @@
     PanelsTopLeft,
     ChartNoAxesColumn,
     Check,
+    Pencil,
+    Trash2,
   } from '@lucide/svelte';
   import { priorities, stages, type Issue, type Stage } from './fixtures';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { locked } from './boardMoves';
+  import { newIdempotencyKey } from './dataSource';
   import type { Workspace } from './workspace.svelte';
   import Avatar from './Avatar.svelte';
   import Gallery from './Gallery.svelte';
@@ -36,6 +39,59 @@
   const tab = $derived(all ? 'List' : ui.tab);
   const issues = $derived(ui.data.issues.filter((i) => all || i.key.startsWith(project.key + '-')));
   const filtering = $derived(!!(query || agent || priority || status || epic));
+  const archived = $derived(!all && Boolean(project.archivedAt));
+  // Filter choices are stable epic IDs; titles are display only.
+  const epicChoices = $derived(
+    all
+      ? [
+          ...new Map(
+            issues.filter((i) => i.epicId).map((i) => [i.epicId!, { id: i.epicId!, title: i.epic }]),
+          ).values(),
+        ]
+      : project.epics,
+  );
+  // Project details draft. `base` is the project as the owner last saw it: its version is what a
+  // save expects, so a refresh never silently rebases an unsaved draft onto newer state.
+  let projectName = $state(''),
+    projectAbout = $state(''),
+    base = $state({ key: '', version: 0, name: '', about: '' }),
+    detailsNote = $state('');
+  // This form's identity: its retries resend one intent; a remounted form starts another.
+  const detailsForm = newIdempotencyKey();
+  function loadDetails() {
+    base = { key: project.key, version: project.version, name: project.name, about: project.about };
+    projectName = project.name;
+    projectAbout = project.about;
+    detailsNote = '';
+  }
+  $effect(() => {
+    // Follow the server only while there is no unsaved draft: the inputs are untouched, or they
+    // already match what the server shows. An unresolved save keeps its draft for retry.
+    const untouched = projectName === base.name && projectAbout === base.about;
+    const matches = projectName.trim() === project.name && projectAbout === project.about;
+    if (
+      base.key !== project.key ||
+      ((untouched || matches) &&
+        base.version !== project.version &&
+        !ui.hasPendingIntent('project.update', project.key))
+    ) {
+      loadDetails();
+    }
+  });
+
+  async function saveDetails() {
+    const target = project;
+    detailsNote = '';
+    const draft = { name: projectName.trim(), about: projectAbout };
+    if (await ui.updateProject(target, draft.name, draft.about, base.version, detailsForm)) return;
+    // An unknown outcome keeps the draft and its original version for retry. A settled failure,
+    // such as a conflict, shows what changed; only the owner's next save applies the draft over it.
+    if (ui.hasPendingIntent('project.update', target.key) || project.key !== target.key) return;
+    if (project.version !== base.version) {
+      base = { key: project.key, version: project.version, name: project.name, about: project.about };
+      detailsNote = `The project is now named “${project.name}”. Your draft is kept; save again to apply it.`;
+    }
+  }
 
   function matches(i: Issue) {
     return (
@@ -43,7 +99,7 @@
       (!agent || agent === i.agent) &&
       (!priority || priority === i.priority) &&
       (!status || status === i.state) &&
-      (!epic || epic === i.epic)
+      (!epic || epic === i.epicId)
     );
   }
 
@@ -56,7 +112,7 @@
   const duration = $derived(prefersReducedMotion.current ? 0 : 170);
 
   function start(e: DragEvent, i: Issue) {
-    if (!e.dataTransfer || locked(i) || ui.busy) {
+    if (!e.dataTransfer || locked(i) || ui.busy || ui.archived(i.key)) {
       e.preventDefault();
       return;
     }
@@ -120,6 +176,7 @@
   {@const visible = filtering && !matches(i) ? kids.filter(matches) : kids}
   {@const open = (filtering && !matches(i) && visible.length > 0) || !!expanded[i.key]}
   {@const peers = roots.filter((c) => c.state === i.state)}
+  {@const frozen = ui.archived(i.key)}
   <article class:dragging={dragging === i}>
     {#if locked(i)}
       <span
@@ -134,7 +191,8 @@
         <Ellipsis />
         <select
           aria-label={'Move ' + i.key}
-          disabled={ui.busy}
+          title={frozen ? 'Restore the project to move its issues' : undefined}
+          disabled={ui.busy || frozen}
           onchange={(e) => choose(i, e.currentTarget)}
         >
           <option value="" disabled selected>Move {i.key}</option>
@@ -150,7 +208,7 @@
     <button
       class="issue"
       aria-describedby={locked(i) ? 'run-lock' : undefined}
-      draggable={!locked(i) && !ui.busy}
+      draggable={!locked(i) && !ui.busy && !frozen}
       ondragstart={(e) => start(e, i)}
       ondragend={finish}
       onclick={() => ui.review(i.key)}
@@ -178,6 +236,9 @@
         />{i.priority}
         {#if i.artifact}<span class="row push"><PanelsTopLeft />v{i.revisions.length}</span>{/if}
       </span>
+      {#if ui.openPrerequisites(i).length}
+        <small class="reason">Waiting on {ui.openPrerequisites(i).length}</small>
+      {/if}
     </button>
     {#if kids.length}
       <button
@@ -227,12 +288,32 @@
             ui.go('Project', e.currentTarget.value, tab);
           }}
         >
-          {#each ui.data.projects as p}<option value={p.key}>{p.name}</option>{/each}
+          {#each ui.data.projects.filter((p) => !p.archivedAt || p.key === project.key) as p}<option
+              value={p.key}
+            >
+              {p.name}
+            </option>{/each}
         </select>
       </div>
     {/if}
-    <button class="primary push" disabled={ui.busy} onclick={create}><Plus />New issue</button>
+    <button
+      class="primary push"
+      disabled={ui.busy || archived || !ui.activeProjects.length}
+      onclick={create}
+    >
+      <Plus />New issue
+    </button>
   </div>
+  {#if archived}
+    <div class="panel row wrap archived" role="note">
+      <span class="grow">
+        This project is archived. Its issues, revisions and history are kept; restore it to make changes.
+      </span>
+      <button class="secondary" disabled={ui.busy} onclick={() => void ui.restoreProject(project)}>
+        Restore project
+      </button>
+    </div>
+  {/if}
   {#if !all}
     <div class="tabs">
       {#each ['Board', 'List', 'Epics', 'Artifacts', 'Activity', 'Knowledge', 'Settings'] as t}<button
@@ -265,9 +346,9 @@
           <option value="">All statuses</option>{#each stages as s}<option>{s}</option>{/each}
         </select>
         <select aria-label="Epic" bind:value={epic}>
-          <option value="">All epics</option>{#each [...new Set(issues
-                .map((i) => i.epic)
-                .filter(Boolean))] as e}<option>{e}</option>{/each}
+          <option value="">All epics</option>{#each epicChoices as e (e.id)}<option value={e.id}>
+              {e.title}
+            </option>{/each}
         </select>
       {/if}
       {#if filtering}<button class="link" onclick={clear}>Clear</button>{/if}
@@ -326,23 +407,53 @@
       {:else}<p>No matching issues.</p>{/each}
     {/if}
   {:else if tab === 'Epics'}
-    {#if !ui.isHttp}
-      <button class="secondary" onclick={() => (ui.drawer = 'New epic')}><Plus />New epic</button>
-    {/if}
-    {#each project.epics as e}
-      {@const group = issues.filter((i) => i.epic === e && !i.parent)}
-      <button
-        class="line"
-        onclick={() => {
-          epic = e;
-          filters = true;
-          ui.go('Project', project.key, 'Board');
-        }}
-      >
-        {e}<small class="push">
-          {group.filter((i) => i.state === 'Done').length}/{group.length} complete
-        </small><ChevronRight />
-      </button>
+    <button
+      class="secondary"
+      disabled={ui.busy || archived}
+      onclick={() => {
+        ui.item = '';
+        ui.drawer = 'New epic';
+      }}
+    >
+      <Plus />New epic
+    </button>
+    {#each project.epics as e (e.id)}
+      {@const group = issues.filter((i) => i.epicId === e.id && !i.parent)}
+      <div class="row epic">
+        <button
+          class="line grow"
+          onclick={() => {
+            ui.go('Project', project.key, 'Board');
+            epic = e.id;
+            filters = true;
+          }}
+        >
+          {e.title}<small class="push">
+            {group.filter((i) => i.state === 'Done').length}/{group.length} complete
+          </small><ChevronRight />
+        </button>
+        <button
+          class="icon"
+          aria-label={'Rename ' + e.title}
+          title="Rename epic"
+          disabled={ui.busy || archived}
+          onclick={() => {
+            ui.epicTarget = e.id;
+            ui.drawer = 'Edit epic';
+          }}
+        >
+          <Pencil />
+        </button>
+        <button
+          class="icon"
+          aria-label={'Delete ' + e.title}
+          title={group.length ? 'Move its issues out before deleting' : 'Delete empty epic'}
+          disabled={ui.busy || archived}
+          onclick={() => void ui.deleteEpic(e)}
+        >
+          <Trash2 />
+        </button>
+      </div>
     {:else}<p>No epics yet.</p>{/each}
   {:else if tab === 'Activity'}
     {#each issues as i}{#each i.events as event}<button class="line" onclick={() => ui.review(i.key)}>
@@ -351,25 +462,84 @@
   {:else if tab === 'Artifacts'}<Gallery {ui} project={project.key} />
   {:else if tab === 'Knowledge'}{#key project.key}<Directory {ui} scoped />{/key}
   {:else}
-    <div class="stack panel">
-      <h2>Project permissions</h2>
-      <p>These controls only change the local simulation.</p>
-      <label class="row">
-        <input type="checkbox" bind:checked={project.intake} />Import issues assigned to the agent
-        account
-      </label>
-      <label class="row">
-        <input type="checkbox" bind:checked={project.mentions} />Allow authorized mentions to request
-        intake
+    <form
+      class="stack panel"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void saveDetails();
+      }}
+    >
+      <h2>Project details</h2>
+      <label>
+        Project name<input required disabled={ui.busy || archived} bind:value={projectName} />
       </label>
       <label>
-        Delivery workflow<select bind:value={project.delivery}>
-          <option>Manual review</option><option>Open PR after checks</option><option>
-            Approve merge separately
-          </option>
-        </select>
+        Project description<textarea disabled={ui.busy || archived} bind:value={projectAbout}></textarea>
       </label>
-      <small>Accepting a revision never triggers delivery.</small>
+      <small>Key {project.key} · used in issue identifiers and cannot be changed.</small>
+      {#if detailsNote}<p class="note">{detailsNote}</p>{/if}
+      <div class="row wrap">
+        <button
+          class="primary"
+          disabled={ui.busy ||
+            archived ||
+            !projectName.trim() ||
+            (projectName.trim() === project.name && projectAbout === project.about)}
+        >
+          Save project
+        </button>
+        {#if archived}
+          <button
+            type="button"
+            class="secondary push"
+            disabled={ui.busy}
+            onclick={() => void ui.restoreProject(project)}
+          >
+            Restore project
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="secondary push"
+            disabled={ui.busy}
+            onclick={() => void ui.archiveProject(project)}
+          >
+            Archive project
+          </button>
+        {/if}
+      </div>
+      <small>
+        Archiving hides the project from navigation and blocks new work. Issues, revisions, conversations
+        and decisions are kept, and it can be restored.
+      </small>
+    </form>
+    <div class="stack panel">
+      <h2>Project permissions</h2>
+      {#if ui.isHttp}
+        <!-- No server endpoint stores these policies yet; never present local toggles as saved. -->
+        <p>
+          Issue intake, mention requests and delivery workflow are not available from the local API yet.
+          Delivery stays manual: accepting a revision never triggers delivery.
+        </p>
+      {:else}
+        <p>These controls only change the local simulation.</p>
+        <label class="row">
+          <input type="checkbox" bind:checked={project.intake} />Import issues assigned to the agent
+          account
+        </label>
+        <label class="row">
+          <input type="checkbox" bind:checked={project.mentions} />Allow authorized mentions to request
+          intake
+        </label>
+        <label>
+          Delivery workflow<select bind:value={project.delivery}>
+            <option>Manual review</option><option>Open PR after checks</option><option>
+              Approve merge separately
+            </option>
+          </select>
+        </label>
+        <small>Accepting a revision never triggers delivery.</small>
+      {/if}
     </div>
   {/if}
 </section>
@@ -377,6 +547,13 @@
 <style>
   .chooser {
     position: relative;
+  }
+  .archived {
+    margin: 12px 0;
+    gap: 12px;
+  }
+  .epic {
+    gap: 6px;
   }
   .chooser select {
     position: absolute;

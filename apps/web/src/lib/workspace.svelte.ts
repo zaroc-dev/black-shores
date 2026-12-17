@@ -3,6 +3,7 @@ import {
   revision,
   seed,
   thread,
+  type Epic,
   type Issue,
   type Project,
   type Stage,
@@ -43,9 +44,13 @@ export class Workspace {
   nav = $state(false);
   drawer = $state('');
   item = $state('');
+  /** Stable ID of the epic an "Edit epic" drawer edits. */
+  epicTarget = $state('');
   issueDraft = $state('');
   pendingAssignee = $state('');
   selected = $state(0);
+  /** Whether the open issue panel was opened on a specific revision. */
+  revisionFocus = $state(false);
   decision = $state('');
   conversation = $state('');
   notice = $state('');
@@ -54,6 +59,8 @@ export class Workspace {
   ready = $state('Standalone');
   stale = $state(false);
   loading = $state(false);
+  /** Whether the API workspace has loaded at least once. */
+  loaded = $state(false);
   busy = $state(false);
 
   current = $derived(
@@ -73,6 +80,19 @@ export class Workspace {
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private polling = false;
   private destroyed = false;
+  // Sequence numbers of the latest workspace read started and the latest one applied.
+  private refreshStarted = 0;
+  private refreshApplied = 0;
+  // Owner intents whose outcome is unknown, by operation and target.
+  // `fulfilled` reports whether authoritative server state shows the intent's effect.
+  private pendingIntents = new Map<
+    string,
+    {
+      input: string;
+      command: { idempotencyKey: string };
+      fulfilled?: (data: WorkspaceData) => boolean;
+    }
+  >();
 
   constructor(source?: DataSource) {
     this.source = source ?? createLocalDataSource();
@@ -91,6 +111,11 @@ export class Workspace {
     if (this.source instanceof LocalDataSource) {
       this.source.attach(this.data);
     }
+  }
+
+  /** True while API data has not loaded, so empty lists must not read as "nothing here". */
+  get unloaded(): boolean {
+    return this.isHttp && (this.loading || Boolean(this.loadError));
   }
 
   findOptional(key: string): Issue | undefined {
@@ -134,7 +159,7 @@ export class Workspace {
       return;
     }
     this.loading = true;
-    this.loadError = '';
+    // Keep any startup error (and its Retry) visible until a refresh succeeds.
     try {
       const [readyText] = await Promise.all([this.source.checkReady(), this.refresh()]);
       this.ready = readyText;
@@ -147,11 +172,26 @@ export class Workspace {
     }
   }
 
+  /**
+   * Reloads authoritative state. Reads overlap (background polling, mutations, retries), so each
+   * is numbered when it starts and only applies if no later-started read has already applied:
+   * an older snapshot never overwrites a newer one. A superseded read's failure is not reported,
+   * because newer authoritative state is already shown.
+   */
   async refresh(options: { selectLatestFor?: string } = {}) {
     if (!this.isHttp) return;
+    const seq = ++this.refreshStarted;
+    let next: WorkspaceData;
+    try {
+      next = await this.source.loadWorkspace();
+    } catch (err) {
+      if (seq < this.refreshApplied) return;
+      throw err;
+    }
+    if (seq < this.refreshApplied) return;
+    this.refreshApplied = seq;
     const prevShowWaves = this.data.showWaves;
     const prevContext = this.data.context;
-    const next = await this.source.loadWorkspace();
     next.showWaves = prevShowWaves;
     next.context = next.projects.some((p) => p.key === prevContext) ? prevContext : '';
 
@@ -163,7 +203,24 @@ export class Workspace {
       }
     }
 
+    // A refresh showing a pending priority already in effect settles that intent, so a later
+    // choice of the same priority is new. Unconfirmed intents keep their original command.
+    for (const [slot, pending] of this.pendingIntents) {
+      if (!slot.startsWith('priority ')) continue;
+      const cmd = pending.command as { issueId?: string; priority?: string };
+      if (next.issues.some((i) => i.id === cmd.issueId && i.priority === cmd.priority)) {
+        this.pendingIntents.delete(slot);
+      }
+    }
+    // Planning intents settle the same way once a refresh shows their exact effect, so a later
+    // identical request (after a restore, another tab's reversal, ...) is a new operation.
+    // Intents not yet observed keep their original command, key and expected version.
+    for (const [slot, pending] of this.pendingIntents) {
+      if (pending.fulfilled?.(next)) this.pendingIntents.delete(slot);
+    }
+
     this.data = next;
+    this.loaded = true;
     this.loadError = '';
     if (!this.data.projects.some((p) => p.key === this.project) && this.data.projects[0]) {
       this.project = this.data.projects[0].key;
@@ -244,7 +301,11 @@ export class Workspace {
         }
       }
       if (finishedKey) {
-        await this.refresh({ selectLatestFor: finishedKey });
+        try {
+          await this.refresh({ selectLatestFor: finishedKey });
+        } catch {
+          // Keep the current state; the run still reads as active, so the next tick retries.
+        }
       }
     } finally {
       this.polling = false;
@@ -255,16 +316,97 @@ export class Workspace {
     return this.source.loadRevisionFileText(url);
   }
 
-  private async runMutation<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  /**
+   * Runs one owner intent. A network or server failure may hide a committed write, so the
+   * intent stays pending: resubmitting the same owner input resends the ORIGINAL command
+   * (key, expected version and scope) and the API replays the original result. Background
+   * refreshes never rebuild it, and stale targets still fail closed with a conflict.
+   * Success, conflicts, rejections or changed owner input end the pending intent.
+   * `cycle` names the target lifecycle stage the owner acted on; once a refresh shows the
+   * target in a later stage, the same input is a new intent rather than a retry. Forms pass
+   * their own identity here, so a newly opened form never resends an abandoned one's command.
+   * `fulfilled` reports whether authoritative state shows the intent's effect; a background
+   * refresh uses it to settle intents early. Separately, a resent command may be answered from
+   * the server's receipt of an earlier commit that was since overwritten, reversed or deleted:
+   * nothing new was written. `verify` checks a resent command's result against refreshed state
+   * and names any divergence (it defaults to `fulfilled`); the owner is then told, the draft is
+   * kept, and only a new, deliberate action writes again. Form-scoped intents omit `fulfilled`
+   * so a refresh never retires them, but still verify their replays.
+   */
+  private async runMutation<
+    C extends {
+      expectedVersion: number;
+      scopeId?: string;
+      issueId?: string;
+      epicId?: string;
+      projectKey?: string;
+    },
+    T,
+  >(
+    op: string,
+    command: C,
+    fn: (cmd: C & { idempotencyKey: string }) => Promise<T>,
+    cycle = '',
+    fulfilled?: (data: WorkspaceData) => boolean,
+    verify?: (data: WorkspaceData, result: T) => string,
+  ): Promise<T | undefined> {
     if (this.busy || this.stale) return undefined;
+    // One pending intent per operation and the resource whose version it consumes, so unrelated
+    // writes never share one. Issue creation consumes its project's version, whatever epic it names.
+    const slot = this.slot(
+      op,
+      op === 'create'
+        ? (command.projectKey ?? '')
+        : (command.issueId ?? command.epicId ?? command.projectKey ?? ''),
+    );
+    // Server metadata is not owner input; it is fixed by the original snapshot.
+    const { expectedVersion: _version, scopeId: _scope, ...ownerInput } = command;
+    const input = JSON.stringify([ownerInput, cycle]);
+    let pending = this.pendingIntents.get(slot);
+    const resent = pending?.input === input;
+    if (!pending || !resent) {
+      pending = {
+        input,
+        command: { ...command, idempotencyKey: newIdempotencyKey() },
+        fulfilled,
+      };
+      this.pendingIntents.set(slot, pending);
+    }
+    const sent = pending.command as C & { idempotencyKey: string };
+    const check = pending.fulfilled;
     this.busy = true;
     this.conflict = '';
     try {
-      return await fn();
+      const result = await fn(sent);
+      this.pendingIntents.delete(slot);
+      // A version change alone proves nothing; only the intended effect does.
+      const diverged = !resent
+        ? ''
+        : verify
+          ? verify(this.data, result)
+          : check && !check(this.data)
+            ? 'This request was already applied earlier, but it has since been changed elsewhere. ' +
+              'Nothing new was saved. Review the current state and repeat the action to apply it now.'
+            : '';
+      if (diverged) {
+        this.conflict = diverged;
+        this.toast(diverged);
+        return undefined;
+      }
+      return result;
     } catch (err) {
-      if (err instanceof ConflictError) {
-        this.conflict = err.message;
-        this.toast(err.message);
+      const mayHaveCommitted =
+        err instanceof DataSourceError &&
+        !(err instanceof ConflictError) &&
+        !(err instanceof ValidationError);
+      if (!mayHaveCommitted) this.pendingIntents.delete(slot);
+      // A target deleted elsewhere: show current state rather than a raw code.
+      const gone = err instanceof ValidationError && err.status === 404;
+      if (err instanceof ConflictError || gone) {
+        this.conflict = gone
+          ? 'This no longer exists; it was removed elsewhere. Refreshed to the latest state.'
+          : err.message;
+        this.toast(this.conflict);
         if (this.isHttp) {
           try {
             await this.refresh();
@@ -285,12 +427,36 @@ export class Workspace {
     }
   }
 
+  private slot(op: string, resource: string): string {
+    return op + ' ' + resource;
+  }
+
+  /**
+   * True while an owner intent for this operation and resource has an unknown outcome, so its
+   * form must keep resending the original command rather than rebase on refreshed state.
+   */
+  hasPendingIntent(op: string, resource: string): boolean {
+    return this.pendingIntents.has(this.slot(op, resource));
+  }
+
+  /** Whether the project owning this project or issue key is archived. */
+  archived(key: string): boolean {
+    return Boolean(this.projectFor(key).archivedAt);
+  }
+
+  /** Projects that accept new work, in navigation order. */
+  get activeProjects(): Project[] {
+    return this.data.projects.filter((p) => !p.archivedAt);
+  }
+
   route() {
     const [name, key, tab] = location.hash.slice(1).split('/');
     this.view = name?.replaceAll('-', ' ') || 'Home';
     if (this.view === 'Home') this.conversation = '';
     if (this.view === 'Project') {
-      if (this.data.projects.length && !this.data.projects.some((p) => p.key === key)) {
+      // An empty workspace has no such project either, once the API has answered.
+      const known = !this.isHttp || this.loaded;
+      if (known && !this.data.projects.some((p) => p.key === key)) {
         this.view = 'Projects';
         return;
       }
@@ -323,6 +489,8 @@ export class Workspace {
 
   review(key: string, version?: number) {
     this.item = key;
+    // Opening a specific revision (e.g. from the artifact feed) leads with its preview.
+    this.revisionFocus = version !== undefined;
     this.conflict = '';
     const found = this.findOptional(key);
     this.selected = version ?? Math.max(0, (found?.revisions.length ?? 1) - 1);
@@ -340,32 +508,369 @@ export class Workspace {
     parent = '',
     priority = 'Medium',
     description = '',
-    epic = '',
+    epicId = '',
     criteria = '',
+    form = '',
   ): Promise<Issue | undefined> {
     const projectObj = this.data.projects.find((p) => p.key === project);
     const parentObj = parent ? this.findOptional(parent) : undefined;
-    return this.runMutation(async () => {
-      const created = await this.source.createIssue({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: projectObj?.version ?? 1,
-        projectKey: project,
-        title,
-        description,
-        acceptanceCriteria: criteria,
-        priority,
-        parentId: parentObj?.id ?? null,
-        parentKey: parent,
-        epic,
-        agent,
-      });
-      if (this.isHttp) {
-        this.pendingAssignee = agent;
-        await this.refresh();
+    const command = {
+      expectedVersion: projectObj?.version ?? 1,
+      projectKey: project,
+      title,
+      description,
+      acceptanceCriteria: criteria,
+      priority,
+      parentId: parentObj?.id ?? null,
+      parentKey: parent,
+      // Subissues derive their root's epic, so only roots name one.
+      epicId: parent || !epicId ? undefined : epicId,
+      agent,
+    };
+    // The issue form's identity scopes the intent: retrying that form resends the original
+    // command, while a newly opened form, even with the same fields, is a new request.
+    return this.runMutation(
+      'create',
+      command,
+      async (cmd) => {
+        const created = await this.source.createIssue(cmd);
+        if (this.isHttp) {
+          this.pendingAssignee = agent;
+          await this.refresh();
+        }
         return this.findOptional(created.key) ?? created;
-      }
-      return this.findOptional(created.key) ?? created;
-    });
+      },
+      form,
+    );
+  }
+
+  /**
+   * Creates a durable project. The server owns key validation and uniqueness. An unresolved
+   * create is never settled by observation, since seeing the key proves nothing about which
+   * request made it. Retrying the issuing form (`form`) replays the original command; a new
+   * form is a new request, which the server rejects if the key is taken.
+   */
+  async createProject(
+    key: string,
+    name: string,
+    description: string,
+    form = '',
+  ): Promise<Project | undefined> {
+    const command = { expectedVersion: 0 as const, key, name, description };
+    const created = await this.runMutation(
+      'project.create',
+      command,
+      async (cmd) => {
+        const made = await this.source.createProject(cmd);
+        if (this.isHttp) await this.refresh();
+        return this.data.projects.find((p) => p.key === made.key) ?? made;
+      },
+      form,
+    );
+    if (created) this.toast(`Created ${created.name}.`);
+    return created;
+  }
+
+  /**
+   * Saves project details drafted against `expectedVersion`, the version the owner saw when the
+   * draft began, never a version a later refresh happened to load.
+   */
+  async updateProject(
+    p: Project,
+    name: string,
+    description: string,
+    expectedVersion = p.version,
+    form = '',
+  ): Promise<boolean> {
+    const command = { expectedVersion, projectKey: p.key, name, description };
+    const result = await this.runMutation(
+      'project.update',
+      command,
+      async (cmd) => {
+        await this.source.updateProject(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      form,
+      (data) =>
+        data.projects.some((x) => x.key === p.key && x.name === name.trim() && x.about === description),
+    );
+    if (result) this.toast('Project saved.');
+    return Boolean(result);
+  }
+
+  async archiveProject(p: Project): Promise<boolean> {
+    const command = { expectedVersion: p.version, projectKey: p.key };
+    const result = await this.runMutation(
+      'project.archive',
+      command,
+      async (cmd) => {
+        await this.source.archiveProject(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      String(p.archivedAt ?? ''),
+      (data) => data.projects.some((x) => x.key === p.key && Boolean(x.archivedAt)),
+    );
+    if (result) this.toast(`${p.name} archived. Its issues and history are kept.`);
+    return Boolean(result);
+  }
+
+  async restoreProject(p: Project): Promise<boolean> {
+    const command = { expectedVersion: p.version, projectKey: p.key };
+    const result = await this.runMutation(
+      'project.restore',
+      command,
+      async (cmd) => {
+        await this.source.restoreProject(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      String(p.archivedAt ?? ''),
+      (data) => data.projects.some((x) => x.key === p.key && !x.archivedAt),
+    );
+    if (result) this.toast(`${p.name} restored.`);
+    return Boolean(result);
+  }
+
+  /**
+   * Creating an epic consumes the project's version. Epics have no client-chosen identity and
+   * titles need not be unique, so an observed same-titled epic cannot prove which request
+   * created it. The intent is therefore never settled by observation: it belongs to the form
+   * that issued it (`form`), so retrying that form replays the original command, while a new
+   * form, such as recreating a deleted epic, is a new intent.
+   */
+  async createEpic(projectKey: string, title: string, description = '', form = ''): Promise<boolean> {
+    const p = this.data.projects.find((x) => x.key === projectKey);
+    if (!p) return false;
+    const command = { expectedVersion: p.version, projectKey, title, description };
+    const result = await this.runMutation(
+      'epic.create',
+      command,
+      async (cmd) => {
+        const made = await this.source.createEpic(cmd);
+        if (this.isHttp) await this.refresh();
+        return made;
+      },
+      form,
+      undefined,
+      // A replay names the epic the original request created, by its stable ID; another epic
+      // with the same title is not that epic.
+      (data, made) => {
+        const now = this.epicById(data, made.id);
+        if (!now) {
+          return (
+            'This form’s epic was already created earlier, but it has since been deleted elsewhere. ' +
+            'Nothing new was created. Create it again to add a new epic.'
+          );
+        }
+        return now.title === title.trim() && now.description === description
+          ? ''
+          : 'This form’s epic was already created earlier, but it has since been changed elsewhere ' +
+              `(now titled “${now.title}”). Nothing new was created. ` +
+              'Close to keep it, or create again to add a new epic.';
+      },
+    );
+    return Boolean(result);
+  }
+
+  private epicById(data: WorkspaceData, id: string): Epic | undefined {
+    for (const p of data.projects) {
+      const found = p.epics.find((e) => e.id === id);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  /**
+   * Renames an epic at the version the owner saw. Like epic creation, the intent belongs to the
+   * form (`form`) that issued it: retrying that form replays the original command even after a
+   * refresh shows its effect, and a later form is a new intent.
+   */
+  async updateEpic(epic: Epic, title: string, description: string, form = ''): Promise<boolean> {
+    const command = { expectedVersion: epic.version, epicId: epic.id, title, description };
+    const result = await this.runMutation(
+      'epic.update',
+      command,
+      async (cmd) => {
+        await this.source.updateEpic(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      form,
+      undefined,
+      (data) => {
+        const now = this.epicById(data, epic.id);
+        if (!now) return 'This epic no longer exists.';
+        return now.title === title.trim() && now.description === description
+          ? ''
+          : 'This save was already applied earlier, but the epic has since been changed elsewhere. ' +
+              'Nothing new was saved.';
+      },
+    );
+    return Boolean(result);
+  }
+
+  /** Deletes an empty epic; the server refuses while any root issue belongs to it. */
+  async deleteEpic(epic: Epic): Promise<boolean> {
+    const command = { expectedVersion: epic.version, epicId: epic.id };
+    const result = await this.runMutation(
+      'epic.delete',
+      command,
+      async (cmd) => {
+        await this.source.deleteEpic(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      '',
+      (data) => !data.projects.some((p) => p.epics.some((e) => e.id === epic.id)),
+    );
+    if (result) this.toast(`Deleted epic ${epic.title}.`);
+    return Boolean(result);
+  }
+
+  /** Root membership only. Subissues follow their root's epic. */
+  async setIssueEpic(i: Issue, epicId: string | null): Promise<boolean> {
+    if (i.parent || (i.epicId ?? null) === epicId) return false;
+    const command = {
+      expectedVersion: i.version,
+      issueId: i.id,
+      issueKey: i.key,
+      targetEpicId: epicId,
+    };
+    const result = await this.runMutation(
+      'issue.epic',
+      command,
+      async (cmd) => {
+        await this.source.setIssueEpic(cmd);
+        if (this.isHttp) await this.refresh();
+        return true;
+      },
+      String(i.epicId ?? ''),
+      (data) => data.issues.some((x) => x.id === i.id && (x.epicId ?? null) === epicId),
+    );
+    return Boolean(result);
+  }
+
+  /** Explicit prerequisites as loaded, by stable ID; unknown IDs are kept so they stay visible. */
+  prerequisites(i: Issue): { id: string; issue: Issue | undefined }[] {
+    return (i.dependencyIds ?? []).map((id) => ({
+      id,
+      issue: this.data.issues.find((x) => x.id === id),
+    }));
+  }
+
+  /** Prerequisites not yet Done (missing ones count as not done). */
+  openPrerequisites(i: Issue): { id: string; issue: Issue | undefined }[] {
+    return this.prerequisites(i).filter((p) => p.issue?.state !== 'Done');
+  }
+
+  /** Issues that list this one as a prerequisite. */
+  requiredBy(i: Issue): Issue[] {
+    return this.data.issues.filter((x) => x.dependencyIds?.includes(i.id));
+  }
+
+  /**
+   * Saves a scope draft written against `base` (the version and scope the owner saw when the
+   * draft began, never ones a later refresh loaded). The intent belongs to the editor (`form`):
+   * resubmitting the same draft from it after an unknown outcome resends the original command,
+   * key and pins, and the server replays its receipt. A changed draft is a new intent.
+   */
+  async updateIssueScope(
+    i: Issue,
+    draft: { title: string; description: string; criteria: string },
+    base: { version: number; scopeId: string },
+    form: string,
+  ): Promise<Issue | undefined> {
+    const command = {
+      expectedVersion: base.version,
+      scopeId: base.scopeId,
+      issueId: i.id,
+      issueKey: i.key,
+      title: draft.title,
+      description: draft.description,
+      acceptanceCriteria: draft.criteria,
+    };
+    const result = await this.runMutation(
+      'issue.update',
+      command,
+      async (cmd) => this.issueResult(await this.source.updateIssueScope(cmd)),
+      form,
+      undefined,
+      (data, saved) => this.replayDivergence(data, saved, 'This scope edit'),
+    );
+    // The issue exactly as this command's (possibly replayed) receipt describes it.
+    return result;
+  }
+
+  /**
+   * Captures the issue exactly as a command's response describes it, then refreshes. For a
+   * replayed command this is the original receipt, which may predate later changes.
+   */
+  private async issueResult(returned: Issue): Promise<Issue> {
+    const saved = {
+      ...returned,
+      dependencyIds: [...(returned.dependencyIds ?? [])],
+    };
+    if (this.isHttp) await this.refresh();
+    return saved;
+  }
+
+  /**
+   * A replayed receipt proves only that the original command committed. If the refreshed issue
+   * no longer matches the issue that command produced (version, scope, state or prerequisites),
+   * something changed it since, even when the text or prerequisites read the same again.
+   */
+  private replayDivergence(data: WorkspaceData, saved: Issue, what: string): string {
+    const now = data.issues.find((x) => x.id === saved.id);
+    if (!now) {
+      return `${what} was already saved earlier, but the issue no longer exists. Nothing new was saved.`;
+    }
+    const same =
+      now.version === saved.version &&
+      (now.scopeId ?? '') === (saved.scopeId ?? '') &&
+      now.state === saved.state &&
+      JSON.stringify([...(now.dependencyIds ?? [])].sort()) ===
+        JSON.stringify([...(saved.dependencyIds ?? [])].sort());
+    if (same) return '';
+    const scopeMoved = (now.scopeId ?? '') !== (saved.scopeId ?? '');
+    return (
+      `${what} was already saved earlier (v${saved.version}, ${saved.state}), but the issue has ` +
+      `since changed elsewhere (now v${now.version}, ${now.state}` +
+      (scopeMoved ? ', under a newer scope' : '') +
+      // The editor knows whether the current state already matches the draft, so it alone says
+      // whether a new save is possible; this notice never promises one.
+      '). Nothing new was saved. Your draft is kept; review the current state and the note beside your draft.'
+    );
+  }
+
+  /**
+   * Replaces the explicit prerequisites with `requiresIssueIds` (stable IDs, sorted so one
+   * selection is one intent). Same pinning and retry rules as `updateIssueScope`.
+   */
+  async setIssueDependencies(
+    i: Issue,
+    requiresIssueIds: string[],
+    base: { version: number; scopeId: string },
+    form: string,
+  ): Promise<Issue | undefined> {
+    const ids = [...requiresIssueIds].sort();
+    const command = {
+      expectedVersion: base.version,
+      scopeId: base.scopeId,
+      issueId: i.id,
+      issueKey: i.key,
+      requiresIssueIds: ids,
+    };
+    const result = await this.runMutation(
+      'issue.dependencies',
+      command,
+      async (cmd) => this.issueResult(await this.source.setDependencies(cmd)),
+      form,
+      undefined,
+      (data, saved) => this.replayDivergence(data, saved, 'This prerequisite change'),
+    );
+    return result;
   }
 
   moveOption(i: Issue, target: Stage) {
@@ -380,14 +885,9 @@ export class Workspace {
 
   async setPriority(i: Issue, priority: string): Promise<boolean> {
     if (i.priority === priority) return true;
-    const result = await this.runMutation(async () => {
-      await this.source.setPriority({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: i.version,
-        issueId: i.id,
-        issueKey: i.key,
-        priority,
-      });
+    const command = { expectedVersion: i.version, issueId: i.id, issueKey: i.key, priority };
+    const result = await this.runMutation('priority', command, async (cmd) => {
+      await this.source.setPriority(cmd);
       if (this.isHttp) await this.refresh();
       return true;
     });
@@ -398,23 +898,28 @@ export class Workspace {
     const profile = this.data.agents.find((a) => a.id === profileId || a.name === profileId);
     const resolvedId = profile?.id ?? profileId;
     const resolvedName = profileName ?? profile?.name ?? profileId;
-    const result = await this.runMutation(async () => {
-      await this.source.assignIssue({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: i.version,
-        issueId: i.id,
-        issueKey: i.key,
-        profileId: resolvedId,
-        profileName: resolvedName,
-        scopeId: i.scopeId,
-      });
-      this.pendingAssignee = '';
-      if (this.isHttp) {
-        await this.refresh();
-        this.toast(`Assigned ${resolvedName}. Fixture run started.`);
-      }
-      return true;
-    });
+    const command = {
+      expectedVersion: i.version,
+      issueId: i.id,
+      issueKey: i.key,
+      profileId: resolvedId,
+      profileName: resolvedName,
+      scopeId: i.scopeId,
+    };
+    const result = await this.runMutation(
+      'assign',
+      command,
+      async (cmd) => {
+        await this.source.assignIssue(cmd);
+        this.pendingAssignee = '';
+        if (this.isHttp) {
+          await this.refresh();
+          this.toast(`Assigned ${resolvedName}. Fixture run started.`);
+        }
+        return true;
+      },
+      this.issueCycle(i),
+    );
     return Boolean(result);
   }
 
@@ -443,38 +948,38 @@ export class Workspace {
         return false;
       }
       const beforeIssue = before ? this.findOptional(before) : undefined;
-      const result = await this.runMutation(async () => {
-        await this.source.moveIssue({
-          idempotencyKey: newIdempotencyKey(),
-          expectedVersion: i.version,
-          issueId: i.id,
-          issueKey: i.key,
-          status: target,
-          nextSiblingId: beforeIssue?.id ?? null,
-          beforeKey: before,
-          action,
-          scopeId: i.scopeId,
-          reason,
-        });
+      const command = {
+        expectedVersion: i.version,
+        issueId: i.id,
+        issueKey: i.key,
+        status: target,
+        nextSiblingId: beforeIssue?.id ?? null,
+        beforeKey: before,
+        action,
+        scopeId: i.scopeId,
+        reason,
+      };
+      const result = await this.runMutation('move', command, async (cmd) => {
+        await this.source.moveIssue(cmd);
         await this.refresh();
         return true;
       });
       return Boolean(result);
     }
 
-    const result = await this.runMutation(async () => {
-      await this.source.moveIssue({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: i.version,
-        issueId: i.id,
-        issueKey: i.key,
-        status: target,
-        nextSiblingId: before ?? null,
-        beforeKey: before,
-        action: apiMoveAction(i.state, target) ?? 'reorder',
-        scopeId: i.scopeId,
-        reason,
-      });
+    const command = {
+      expectedVersion: i.version,
+      issueId: i.id,
+      issueKey: i.key,
+      status: target,
+      nextSiblingId: before ?? null,
+      beforeKey: before,
+      action: apiMoveAction(i.state, target) ?? 'reorder',
+      scopeId: i.scopeId,
+      reason,
+    };
+    const result = await this.runMutation('move', command, async (cmd) => {
+      await this.source.moveIssue(cmd);
       return true;
     });
     return Boolean(result);
@@ -511,17 +1016,17 @@ export class Workspace {
     if (apiVerdict !== 'feedback' && !canJudge) return false;
     if (apiVerdict !== 'accept' && !text.trim()) return false;
 
-    const result = await this.runMutation(async () => {
-      await this.source.submitReview({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: i.version,
-        issueId: i.id,
-        issueKey: i.key,
-        revisionId: rev.id ?? `${i.key}-v${version + 1}`,
-        revisionIndex: version,
-        verdict: apiVerdict,
-        feedback: text.trim(),
-      });
+    const command = {
+      expectedVersion: i.version,
+      issueId: i.id,
+      issueKey: i.key,
+      revisionId: rev.id ?? `${i.key}-v${version + 1}`,
+      revisionIndex: version,
+      verdict: apiVerdict,
+      feedback: text.trim(),
+    };
+    const result = await this.runMutation('review', command, async (cmd) => {
+      await this.source.submitReview(cmd);
       if (this.isHttp) {
         await this.refresh();
       }
@@ -545,20 +1050,30 @@ export class Workspace {
 
   async complete(i: Issue): Promise<boolean> {
     if (this.stale || this.busy) return false;
-    const result = await this.runMutation(async () => {
-      await this.source.completeIssue({
-        idempotencyKey: newIdempotencyKey(),
-        expectedVersion: i.version,
-        issueId: i.id,
-        issueKey: i.key,
-      });
-      if (this.isHttp) {
-        await this.refresh();
-        this.toast('Issue completed.');
-      }
-      return true;
-    });
+    const command = { expectedVersion: i.version, issueId: i.id, issueKey: i.key };
+    const result = await this.runMutation(
+      'complete',
+      command,
+      async (cmd) => {
+        await this.source.completeIssue(cmd);
+        if (this.isHttp) {
+          await this.refresh();
+          this.toast('Issue completed.');
+        }
+        return true;
+      },
+      this.issueCycle(i),
+    );
     return Boolean(result);
+  }
+
+  /**
+   * The issue lifecycle stage an assignment or completion acts on. A lost write that a refresh
+   * later shows as run, reviewed, completed or reopened must not absorb the owner's next one;
+   * an unresolved write leaves this unchanged, so its retry still resends the original command.
+   */
+  private issueCycle(i: Issue): string {
+    return `${i.state}:${i.revisions.length}`;
   }
 
   resolve(key: string, allow: boolean) {

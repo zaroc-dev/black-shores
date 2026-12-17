@@ -62,10 +62,16 @@ export type Issue = {
   parent: string;
   parentId?: string | null;
   childIds?: string[];
+  /** Effective epic identity; subissues report their root's epic. */
+  epicId?: string | null;
+  /** Display title of the effective epic. Never used as an identity. */
   epic: string;
   description: string;
   criteria: string;
+  /** Current immutable scope; a material edit replaces it with a new one. */
   scopeId?: string;
+  /** Stable IDs of same-project prerequisite issues (explicit only; children are not listed). */
+  dependencyIds?: string[];
   blockedReason?: string | null;
   activeRun?: boolean;
   run?: RunProgress | null;
@@ -80,12 +86,22 @@ export type Issue = {
   comments: { from: string; to: string; text: string }[];
 };
 
+export type Epic = {
+  id: string;
+  title: string;
+  description: string;
+  position: number;
+  version: number;
+};
+
 export type Project = {
   id?: string;
   key: string;
   name: string;
+  /** Project description. */
   about: string;
-  epics: string[];
+  epics: Epic[];
+  archivedAt?: string | null;
   intake: boolean;
   mentions: boolean;
   delivery: string;
@@ -245,15 +261,37 @@ export function emptyWorkspaceData(): WorkspaceData {
   };
 }
 
+function epicList(projectKey: string, titles: string[]): Epic[] {
+  return titles.map((title, n) => ({
+    id: `${projectKey.toLowerCase()}-epic-${n + 1}`,
+    title,
+    description: '',
+    position: n + 1,
+    version: 1,
+  }));
+}
+
+/** Resolves demo issues' epic titles to stable epic identities, inheriting from the root. */
+function linkEpics(data: WorkspaceData): WorkspaceData {
+  for (const item of data.issues) {
+    const root = item.parent ? data.issues.find((r) => r.key === item.parent) : item;
+    const project = data.projects.find((p) => p.key === item.projectKey);
+    const epic = project?.epics.find((e) => e.title === (root?.epic ?? item.epic));
+    item.epicId = epic?.id ?? null;
+    item.epic = epic?.title ?? '';
+  }
+  return data;
+}
+
 export function seed(): WorkspaceData {
-  return {
+  return linkEpics({
     coordinatorName: 'Shorekeeper',
     projects: [
       {
         key: 'WEB',
         name: 'Atlas',
         about: 'Analytics and reporting for the web app',
-        epics: ['Dashboard refresh', 'Data pipeline'],
+        epics: epicList('WEB', ['Dashboard refresh', 'Data pipeline']),
         intake: true,
         mentions: false,
         delivery: 'Manual review',
@@ -264,7 +302,7 @@ export function seed(): WorkspaceData {
         key: 'LAB',
         name: 'Print lab',
         about: 'Mechanical parts and printable prototypes',
-        epics: ['Desktop setup'],
+        epics: epicList('LAB', ['Desktop setup']),
         intake: false,
         mentions: false,
         delivery: 'Manual review',
@@ -286,7 +324,7 @@ export function seed(): WorkspaceData {
         key: 'UNI',
         name: 'University',
         about: 'Study notes and exam preparation',
-        epics: ['Algorithms'],
+        epics: epicList('UNI', ['Algorithms']),
         intake: false,
         mentions: false,
         delivery: 'Manual review',
@@ -556,5 +594,5 @@ export function seed(): WorkspaceData {
       { name: 'Local inference', detail: 'Ollama · Home server · inference', active: true },
     ],
     showWaves: true,
-  };
+  });
 }

@@ -2,14 +2,25 @@ import {
   ConflictError,
   DataSourceError,
   ValidationError,
+  dependencyBlockedMessage,
+  dependencyCycleMessage,
   type ArtifactRecord,
   type AssignIssueCommand,
   type BoardSnapshot,
   type CompleteIssueCommand,
   type ConflictCode,
   type ConversationsSnapshot,
+  type CreateEpicCommand,
   type CreateIssueCommand,
+  type CreateProjectCommand,
   type DataSource,
+  type DeleteEpicCommand,
+  type ProjectLifecycleCommand,
+  type SetDependenciesCommand,
+  type SetIssueEpicCommand,
+  type UpdateIssueScopeCommand,
+  type UpdateEpicCommand,
+  type UpdateProjectCommand,
   type MoveIssueCommand,
   type SetPriorityCommand,
   type SubmitReviewCommand,
@@ -17,6 +28,7 @@ import {
 import {
   emptyWorkspaceData,
   type AgentProfile,
+  type Epic,
   type Issue,
   type PendingDecision,
   type Project,
@@ -37,6 +49,17 @@ type ApiProject = {
   id: string;
   key: string;
   name: string;
+  version: number;
+  description?: string;
+  archivedAt?: string | null;
+};
+
+type ApiEpic = {
+  id: string;
+  projectKey: string;
+  title: string;
+  description: string;
+  position: number;
   version: number;
 };
 
@@ -59,6 +82,9 @@ type ApiIssue = {
   position: number;
   parentId: string | null;
   childIds: string[];
+  dependencyIds?: string[];
+  epicId?: string | null;
+  epic?: { id: string; title: string } | null;
   assignee: { id: string; name: string } | null;
   blockedReason: string | null;
   activeRun: boolean;
@@ -67,7 +93,8 @@ type ApiIssue = {
 
 type ApiBoardResponse = {
   project: ApiProject;
-  profiles: ApiProfile[];
+  profiles: ApiProfile[] | null;
+  epics?: ApiEpic[];
   issues: ApiIssue[];
 };
 
@@ -206,22 +233,44 @@ function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
       return 'That transition is not allowed from the current state. Refreshed to the latest state.';
     case 'completion_blocked':
       return 'Cannot complete issue yet: accept current deliverables and resolve open subissues or blockers.';
+    case 'duplicate_project_key':
+      return 'Another project already uses that key. Choose a different key.';
+    case 'archived_project':
+      return 'This project is archived. Restore it before making changes.';
+    case 'epic_not_empty':
+      return 'This epic still has issues. Move them out of the epic before deleting it.';
+    case 'dependency_cycle':
+      return dependencyCycleMessage;
+    case 'dependency_blocked':
+      return dependencyBlockedMessage;
     default:
       return body.message || 'Conflict with current server state. Refreshed to the latest state.';
   }
 }
 
-function mapProject(p: ApiProject): Project {
+function mapEpic(e: ApiEpic): Epic {
+  return {
+    id: e.id,
+    title: e.title,
+    description: e.description ?? '',
+    position: e.position,
+    version: e.version,
+  };
+}
+
+function mapProject(p: ApiProject, epics: ApiEpic[] = []): Project {
   return {
     id: p.id,
     key: p.key,
     name: p.name,
-    about: '',
-    epics: [],
+    about: p.description ?? '',
+    epics: [...epics].sort((a, b) => a.position - b.position).map(mapEpic),
+    archivedAt: p.archivedAt ?? null,
     intake: false,
     mentions: false,
     delivery: 'Manual review',
-    pinned: true,
+    // Archived projects leave normal navigation but stay listed for restore.
+    pinned: !p.archivedAt,
     version: p.version,
   };
 }
@@ -288,7 +337,9 @@ function mapIssues(apiIssues: ApiIssue[]): Issue[] {
     parent: item.parentId ? (idToKey.get(item.parentId) ?? '') : '',
     parentId: item.parentId,
     childIds: item.childIds ?? [],
-    epic: '',
+    dependencyIds: item.dependencyIds ?? [],
+    epicId: item.epic?.id ?? item.epicId ?? null,
+    epic: item.epic?.title ?? '',
     description: item.description ?? '',
     criteria: item.acceptanceCriteria ?? '',
     scopeId: item.scopeId,
@@ -390,7 +441,17 @@ export class HttpDataSource implements DataSource {
     }
 
     if (response.ok) {
-      return (await response.json()) as T;
+      try {
+        return (await response.json()) as T;
+      } catch {
+        // The server accepted the request, so a write may have committed. Report it as a
+        // transient failure so an explicit retry replays the same idempotency key.
+        throw new DataSourceError(
+          'The local API response was incomplete. The change may have been saved — retry to confirm.',
+          response.status,
+          'invalid_response',
+        );
+      }
     }
 
     let body: ApiErrorBody = {};
@@ -410,6 +471,11 @@ export class HttpDataSource implements DataSource {
         'invalid_anchor',
         'invalid_transition',
         'completion_blocked',
+        'duplicate_project_key',
+        'archived_project',
+        'epic_not_empty',
+        'dependency_cycle',
+        'dependency_blocked',
       ];
       const code: ConflictCode = knownCodes.includes(body.error as ConflictCode)
         ? (body.error as ConflictCode)
@@ -423,7 +489,11 @@ export class HttpDataSource implements DataSource {
 
     if (response.status === 400 || response.status === 403 || response.status === 404) {
       throw new ValidationError(
-        body.message || body.error || `Request rejected (${response.status}).`,
+        body.message ||
+          (body.error === 'invalid_input'
+            ? 'The local API rejected this input as invalid (invalid_input). Nothing was saved.'
+            : body.error) ||
+          `Request rejected (${response.status}).`,
         response.status,
         body.error || 'invalid_input',
       );
@@ -451,7 +521,7 @@ export class HttpDataSource implements DataSource {
       `/api/projects/${encodeURIComponent(projectKey)}/board`,
     );
     return {
-      project: mapProject(resp.project),
+      project: mapProject(resp.project, resp.epics ?? []),
       profiles: (resp.profiles ?? []).map(mapProfile),
       issues: mapIssues(resp.issues ?? []),
     };
@@ -524,7 +594,8 @@ export class HttpDataSource implements DataSource {
   async loadWorkspace(): Promise<WorkspaceData> {
     const data = emptyWorkspaceData();
     const [projectsResp, artifacts, conversations, decisions] = await Promise.all([
-      this.requestJson<{ projects: ApiProject[] }>('/api/projects'),
+      // Archived projects stay loaded so the owner can find and restore them.
+      this.requestJson<{ projects: ApiProject[] }>('/api/projects?includeArchived=true'),
       this.loadArtifacts(),
       this.loadConversations(),
       this.loadDecisions(),
@@ -580,6 +651,157 @@ export class HttpDataSource implements DataSource {
           acceptanceCriteria: cmd.acceptanceCriteria ?? '',
           priority: priorityToApi(cmd.priority),
           parentId: cmd.parentId ?? null,
+          // Only roots name an epic; a subissue derives its root's epic on the server.
+          ...(cmd.epicId !== undefined ? { epicId: cmd.epicId } : {}),
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async createProject(cmd: CreateProjectCommand): Promise<Project> {
+    const resp = await this.requestJson<{ project: ApiProject }>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        idempotencyKey: cmd.idempotencyKey,
+        expectedVersion: 0,
+        key: cmd.key,
+        name: cmd.name,
+        description: cmd.description,
+      }),
+    });
+    return mapProject(resp.project);
+  }
+
+  async updateProject(cmd: UpdateProjectCommand): Promise<Project> {
+    const resp = await this.requestJson<{ project: ApiProject }>(
+      `/api/projects/${encodeURIComponent(cmd.projectKey)}/update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          name: cmd.name,
+          description: cmd.description,
+        }),
+      },
+    );
+    return mapProject(resp.project);
+  }
+
+  private async projectLifecycle(
+    action: 'archive' | 'restore',
+    cmd: ProjectLifecycleCommand,
+  ): Promise<Project> {
+    const resp = await this.requestJson<{ project: ApiProject }>(
+      `/api/projects/${encodeURIComponent(cmd.projectKey)}/${action}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+        }),
+      },
+    );
+    return mapProject(resp.project);
+  }
+
+  archiveProject(cmd: ProjectLifecycleCommand): Promise<Project> {
+    return this.projectLifecycle('archive', cmd);
+  }
+
+  restoreProject(cmd: ProjectLifecycleCommand): Promise<Project> {
+    return this.projectLifecycle('restore', cmd);
+  }
+
+  async createEpic(cmd: CreateEpicCommand): Promise<Epic> {
+    const resp = await this.requestJson<{ epic: ApiEpic; project: ApiProject }>(
+      `/api/projects/${encodeURIComponent(cmd.projectKey)}/epics`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          title: cmd.title,
+          description: cmd.description,
+        }),
+      },
+    );
+    return mapEpic(resp.epic);
+  }
+
+  async updateEpic(cmd: UpdateEpicCommand): Promise<Epic> {
+    const resp = await this.requestJson<{ epic: ApiEpic }>(
+      `/api/epics/${encodeURIComponent(cmd.epicId)}/update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          title: cmd.title,
+          description: cmd.description,
+        }),
+      },
+    );
+    return mapEpic(resp.epic);
+  }
+
+  async deleteEpic(cmd: DeleteEpicCommand): Promise<{ deletedEpicId: string; version: number }> {
+    return this.requestJson<{ deletedEpicId: string; version: number }>(
+      `/api/epics/${encodeURIComponent(cmd.epicId)}/delete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+        }),
+      },
+    );
+  }
+
+  async setIssueEpic(cmd: SetIssueEpicCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue; affectedIssues?: ApiIssue[] }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/epic`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          epicId: cmd.targetEpicId,
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async updateIssueScope(cmd: UpdateIssueScopeCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          scopeId: cmd.scopeId,
+          title: cmd.title,
+          description: cmd.description,
+          acceptanceCriteria: cmd.acceptanceCriteria,
+        }),
+      },
+    );
+    return mapIssues([resp.issue])[0];
+  }
+
+  async setDependencies(cmd: SetDependenciesCommand): Promise<Issue> {
+    const resp = await this.requestJson<{ issue: ApiIssue }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/dependencies`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          scopeId: cmd.scopeId,
+          requiresIssueIds: cmd.requiresIssueIds,
         }),
       },
     );

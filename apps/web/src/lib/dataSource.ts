@@ -1,5 +1,6 @@
 import type {
   AgentProfile,
+  Epic,
   Issue,
   PendingDecision,
   Project,
@@ -19,6 +20,11 @@ export type ConflictCode =
   | 'invalid_anchor'
   | 'invalid_transition'
   | 'completion_blocked'
+  | 'duplicate_project_key'
+  | 'archived_project'
+  | 'epic_not_empty'
+  | 'dependency_cycle'
+  | 'dependency_blocked'
   | 'conflict';
 
 export class DataSourceError extends Error {
@@ -88,8 +94,90 @@ export type CreateIssueCommand = {
   priority?: string;
   parentId?: string | null;
   parentKey?: string;
-  epic?: string;
+  /** Root issues only; subissues derive their root's epic and must omit this. */
+  epicId?: string | null;
   agent?: string;
+};
+
+/** New top-level aggregates use expectedVersion 0 to assert absence. */
+export type CreateProjectCommand = {
+  idempotencyKey: string;
+  expectedVersion: 0;
+  key: string;
+  name: string;
+  description: string;
+};
+
+export type UpdateProjectCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  projectKey: string;
+  name: string;
+  description: string;
+};
+
+/** Archive and restore send the envelope only. */
+export type ProjectLifecycleCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  projectKey: string;
+};
+
+/** Consumes the project's version. */
+export type CreateEpicCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  projectKey: string;
+  title: string;
+  description: string;
+};
+
+export type UpdateEpicCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  epicId: string;
+  title: string;
+  description: string;
+};
+
+export type DeleteEpicCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  epicId: string;
+};
+
+/** Root issue membership; `targetEpicId` null unassigns. */
+export type SetIssueEpicCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  issueId: string;
+  issueKey: string;
+  targetEpicId: string | null;
+};
+
+/**
+ * Material scope edit. Pins the issue version and the scope the draft was written against;
+ * changed fields create a new immutable scope and return the issue to Backlog.
+ */
+export type UpdateIssueScopeCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  issueId: string;
+  issueKey: string;
+  scopeId: string;
+  title: string;
+  description: string;
+  acceptanceCriteria: string;
+};
+
+/** Replaces the explicit prerequisite set by stable issue IDs; the scope is unchanged. */
+export type SetDependenciesCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  issueId: string;
+  issueKey: string;
+  scopeId: string;
+  requiresIssueIds: string[];
 };
 
 export type MoveIssueCommand = {
@@ -171,7 +259,23 @@ export interface DataSource {
   assignIssue(cmd: AssignIssueCommand): Promise<Issue>;
   submitReview(cmd: SubmitReviewCommand): Promise<Issue>;
   completeIssue(cmd: CompleteIssueCommand): Promise<Issue>;
+  createProject(cmd: CreateProjectCommand): Promise<Project>;
+  updateProject(cmd: UpdateProjectCommand): Promise<Project>;
+  archiveProject(cmd: ProjectLifecycleCommand): Promise<Project>;
+  restoreProject(cmd: ProjectLifecycleCommand): Promise<Project>;
+  createEpic(cmd: CreateEpicCommand): Promise<Epic>;
+  updateEpic(cmd: UpdateEpicCommand): Promise<Epic>;
+  deleteEpic(cmd: DeleteEpicCommand): Promise<{ deletedEpicId: string; version: number }>;
+  setIssueEpic(cmd: SetIssueEpicCommand): Promise<Issue>;
+  updateIssueScope(cmd: UpdateIssueScopeCommand): Promise<Issue>;
+  setDependencies(cmd: SetDependenciesCommand): Promise<Issue>;
 }
+
+export const dependencyCycleMessage =
+  'These prerequisites would create a cycle (an issue would end up waiting on itself, directly, through other prerequisites or through its subissues). Nothing was saved.';
+
+export const dependencyBlockedMessage =
+  'Prerequisites are not done yet. Authorizing, starting a run, requesting changes and completing wait until every prerequisite is Done. Nothing was started.';
 
 export function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

@@ -156,8 +156,9 @@
   {#if !scoped}
     <div class="row wrap">
       <h1>{view}</h1>
-      {#if view === 'Projects' && !ui.isHttp}<button
+      {#if view === 'Projects'}<button
           class="primary push"
+          disabled={ui.busy || ui.unloaded}
           onclick={() => (ui.drawer = 'New project')}
         >
           <Plus />New project
@@ -241,19 +242,26 @@
       </div>
     </form>
   {:else if view === 'Projects'}
+    {@const archivedProjects = data.projects.filter((p) => p.archivedAt)}
+    {#if !ui.unloaded && !data.projects.some((p) => !p.archivedAt)}
+      <p>No projects yet. Create one to plan issues and epics; no agent or coordinator is needed.</p>
+    {/if}
     <div class="grid">
-      {#each data.projects as p}
+      {#each data.projects.filter((p) => !p.archivedAt) as p (p.key)}
         <div class="panel stack">
           <div class="row">
             <span class="mark blue"><Layers /></span>
             <h2>{p.name}</h2>
-            <button
-              class="icon push"
-              aria-label={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
-              onclick={() => (p.pinned = !p.pinned)}
-            >
-              {#if p.pinned}<Pin />{:else}<PinOff />{/if}
-            </button>
+            {#if !ui.isHttp}
+              <!-- Pins are demo-local preferences, not persisted server state. -->
+              <button
+                class="icon push"
+                aria-label={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
+                onclick={() => (p.pinned = !p.pinned)}
+              >
+                {#if p.pinned}<Pin />{:else}<PinOff />{/if}
+              </button>
+            {/if}
           </div>
           <p class="grow">{p.about || p.key}</p>
           <div class="row">
@@ -267,6 +275,25 @@
         </div>
       {/each}
     </div>
+    {#if archivedProjects.length}
+      <section class="stack" aria-label="Archived projects">
+        <h2>Archived</h2>
+        {#each archivedProjects as p (p.key)}
+          <div class="line">
+            <Layers /><span class="grow">{p.name}<small> · {p.key}</small></span>
+            <button class="link" onclick={() => ui.go('Project', p.key)}>View</button>
+            <button
+              class="secondary"
+              aria-label={'Restore ' + p.name}
+              disabled={ui.busy}
+              onclick={() => void ui.restoreProject(p)}
+            >
+              Restore
+            </button>
+          </div>
+        {/each}
+      </section>
+    {/if}
   {:else if view === 'Agents'}
     {#if !agent}
       <div class="grid">

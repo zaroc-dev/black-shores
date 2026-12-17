@@ -1,47 +1,142 @@
-# Slice 1 local API
+# Local prototype API
 
-Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused. Use same-origin `/api` paths via the development proxy. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the local owner from the seeded workspace. Never send an actor. This loopback stub is for development only.
+Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused. `GET /api/ready` returns `200 ready` once schema migration 5 is applied, or `503 unavailable`. Use same-origin `/api` paths via the development proxy. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the local `owner` actor from the seeded workspace (`actor.id = 'owner'` and `disabled_at IS NULL`). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled owner is rejected with `403 forbidden` on reads and before command receipt lookup or replay. This loopback stub is for local development only.
 
 ## Board
 
-- `GET /api/projects` returns `{"projects":[{"id":"p","key":"WEB","name":"Atlas","version":1}]}`. Seed keys are WEB and SHOP.
-- `GET /api/projects/WEB` returns the project object. Use project keys in paths.
-- `GET /api/projects/WEB/board` returns the following shape. Issues are flat, including children. Group by parentId, sort each column by ascending position and compute progress before filtering. The mixed parent has one done and one blocked child.
-- `GET /api/issues/{id}` returns one issue object. WEB-1 starts in review with Dashboard v1. SHOP-1 has Shopping report v1.
+- `GET /api/projects` returns `{"projects":[...]}` sorted by descending `key`, active projects only by default. Pass exact `?includeArchived=true` to include archived projects; any other query string returns `400 invalid_input`. Empty results return `{"projects":[]}` (never `null`). Seed keys are `WEB` and `SHOP`.
+- `GET /api/projects/{key}` returns one unwrapped project object, including archived projects. Use project keys in paths.
+- `GET /api/projects/{key}/epics` returns `{"project":{...},"epics":[...]}` sorted by ascending `position, id` (works with zero issues and on archived projects; `epics` is `[]` when empty).
+- `GET /api/projects/{key}/board` returns `{"project":{...},"profiles":[...],"epics":[...],"issues":[...]}`. `profiles`, `epics` and `issues` are always JSON arrays (`[]` when empty, never `null`). `profiles` lists enabled specialist profiles in the local workspace sorted by `name` then `id` (C collation); disabled specialists are omitted. Issues are flat, including children, sorted by ascending `position, id`. Group by `parentId`, sort each column by ascending `position` and compute progress before filtering. The mixed parent has one done and one blocked child.
+- `GET /api/issues/{id}` returns one unwrapped issue object. `WEB-1` starts in review with Dashboard v1. `SHOP-1` has Shopping report v1.
 
 ```json
 {
-  "project":{"id":"p","key":"WEB","name":"Atlas","version":1},
-  "profiles":[{"id":"fake","name":"Demo specialist"}],
-  "issues":[{"id":"i","key":"WEB-1","projectKey":"WEB","number":1,"title":"Improve dashboard","description":"","acceptanceCriteria":"","scopeId":"s","status":"in_review","priority":"high","position":1,"parentId":null,"childIds":[],"assignee":{"id":"fake","name":"Demo specialist"},"blockedReason":null,"activeRun":false,"version":3}]
+  "project": {
+    "id": "p",
+    "key": "WEB",
+    "name": "Atlas",
+    "description": "",
+    "archivedAt": null,
+    "version": 1,
+    "policy": {
+      "id": "pol",
+      "version": 1,
+      "rules": {
+        "propose_issue": "allow",
+        "start_self_proposed": "ask",
+        "run_authorized": "allow",
+        "create_agent": "deny",
+        "change_lead_roster": "deny",
+        "message_specialist": "deny",
+        "new_provider": "ask",
+        "wake_host": "ask",
+        "api_spend": "ask",
+        "push": "ask",
+        "create_pr": "ask",
+        "merge": "ask",
+        "publish": "ask",
+        "deploy": "ask",
+        "vault_write": "deny"
+      }
+    }
+  },
+  "profiles": [
+    {
+      "id": "fake",
+      "name": "Demo specialist"
+    }
+  ],
+  "epics": [
+    {
+      "id": "e",
+      "projectKey": "WEB",
+      "title": "Foundation",
+      "description": "",
+      "position": 1,
+      "version": 1
+    }
+  ],
+  "issues": [
+    {
+      "id": "i",
+      "key": "WEB-1",
+      "projectKey": "WEB",
+      "number": 1,
+      "title": "Improve dashboard",
+      "description": "",
+      "acceptanceCriteria": "",
+      "scopeId": "s",
+      "status": "in_review",
+      "priority": "high",
+      "position": 1,
+      "parentId": null,
+      "childIds": [],
+      "dependencyIds": [],
+      "epicId": "e",
+      "epic": {
+        "id": "e",
+        "title": "Foundation"
+      },
+      "assignee": {
+        "id": "fake",
+        "name": "Demo specialist"
+      },
+      "blockedReason": null,
+      "activeRun": false,
+      "version": 3
+    }
+  ]
 }
 ```
 
-Assignee is nullable. Status values are backlog, todo, in_progress, blocked, in_review, done, cancelled. Priority values are none, low, medium, high, urgent.
+Project `policy` holds immutable conservative v1 starting rules stored at project creation; there is no policy-edit or agent-create API in this prototype, and general authority/delegation enforcement belongs to later slices. On issues, `childIds` and `dependencyIds` are always arrays (`[]` when empty; `dependencyIds` is sorted lexicographically in C collation). `epicId` and `epic` are nullable and report effective membership (stored on root issues only and inherited by direct children). `assignee` is nullable. Status values are `backlog`, `todo`, `in_progress`, `blocked`, `in_review`, `done`, `cancelled`. Priority values are `none`, `low`, `medium`, `high`, `urgent`.
 
 ## Commands
 
-POST JSON with a fresh `idempotencyKey` per intent. Retry with the identical body and path to replay the original 200 result even after later edits. All commands return `{"issue":{...}}` with the full issue. Refresh the board after writes. Create uses the project version and increments it. All others use the issue version.
+POST JSON with a fresh `idempotencyKey` (nonblank, max 200 bytes) and `expectedVersion` per intent. Unknown fields are rejected. Receipt uniqueness is scoped to `(workspace, actor, operation, idempotencyKey)` and hashes the target and full original JSON body semantically (independent of JSON property order). Retrying the identical path and body replays the original HTTP 200 result after verifying the current actor is enabled, even after later edits, without reapplying post-state guards or redispatching. Reusing the same key with a different target or body returns `409 idempotency_conflict`. Refresh board and project reads after writes.
 
-| POST path | Example body |
-| --- | --- |
-| `/api/projects/WEB/issues` | `{"idempotencyKey":"c1","expectedVersion":1,"title":"Improve layout","description":"","acceptanceCriteria":"","priority":"high","parentId":null}` |
-| `/api/issues/{id}/move` | `{"idempotencyKey":"m1","expectedVersion":1,"status":"todo","nextSiblingId":null,"action":"authorize","scopeId":"s"}` |
-| `/api/issues/{id}/priority` | `{"idempotencyKey":"p1","expectedVersion":2,"priority":"urgent"}` |
-| `/api/issues/{id}/assign` | `{"idempotencyKey":"a1","expectedVersion":2,"profileId":"fake","scopeId":"s"}` |
-| `/api/issues/{id}/reviews` | `{"idempotencyKey":"r1","expectedVersion":4,"revisionId":"v1","verdict":"request_changes","feedback":"Narrow the sidebar"}` |
-| `/api/issues/{id}/complete` | `{"idempotencyKey":"d1","expectedVersion":7}` |
+Validation bounds: project keys match exact `^[A-Z][A-Z0-9]{0,9}$` (no normalization); project names and epic/issue titles are 1–200 trimmed Unicode characters; descriptions and `acceptanceCriteria` are at most 20,000 characters; IDs and path targets on new mutations are at most 200 bytes; `requiresIssueIds` accepts at most 100 distinct IDs.
 
-Create requires only title and the two command fields. Defaults are backlog, none, empty strings and no parent. Move inserts before nextSiblingId (omit or null to append) within the destination status and same parent. Use reorder for same status, authorize for backlog → todo, withdraw for todo → backlog, block with nonempty reason for todo → blocked, resolve for blocked → todo, cancel for open → cancelled and reopen for done/cancelled → backlog. Always pass scopeId on move and assign. Active runs lock moves. Use assign to start from todo or explicitly authorize and start from backlog. Poll issue and run every 500 ms until activeRun clears, then refresh artifacts. Fixture runs take about two seconds.
+Project creation uses `expectedVersion: 0` and starts at version `1`. Epic creation and issue creation consume the project version and increment it once. All other mutations consume and increment their target aggregate's version (and changing a root issue's epic atomically increments the root and every direct child). There is no project hard-delete endpoint; use archive and restore.
 
-Review verdicts are feedback (comment only), reject, request_changes and accept. All except accept require nonblank feedback. Pass the exact displayed revisionId. Requesting changes starts a follow-up on that base. Accept leaves status in_review. Complete requires accepted current deliverables and no open children or blockers.
+| POST path | Example body | Response envelope |
+| --- | --- | --- |
+| `/api/projects` | `{"idempotencyKey":"p1","expectedVersion":0,"key":"APP","name":"App","description":""}` | `{"project":{...}}` |
+| `/api/projects/{key}/update` | `{"idempotencyKey":"pu1","expectedVersion":1,"name":"App v2","description":"Updated"}` | `{"project":{...}}` |
+| `/api/projects/{key}/archive` | `{"idempotencyKey":"pa1","expectedVersion":2}` | `{"project":{...}}` |
+| `/api/projects/{key}/restore` | `{"idempotencyKey":"pr1","expectedVersion":3}` | `{"project":{...}}` |
+| `/api/projects/{key}/epics` | `{"idempotencyKey":"e1","expectedVersion":1,"title":"Foundation","description":""}` | `{"epic":{...},"project":{...}}` |
+| `/api/epics/{id}/update` | `{"idempotencyKey":"eu1","expectedVersion":1,"title":"Core","description":"Updated"}` | `{"epic":{...}}` |
+| `/api/epics/{id}/delete` | `{"idempotencyKey":"ed1","expectedVersion":2}` | `{"deletedEpicId":"e","version":3}` |
+| `/api/projects/{key}/issues` | `{"idempotencyKey":"c1","expectedVersion":1,"title":"Improve layout","description":"","acceptanceCriteria":"","priority":"high","parentId":null,"epicId":null}` | `{"issue":{...}}` |
+| `/api/issues/{id}/epic` | `{"idempotencyKey":"ie1","expectedVersion":1,"epicId":"e"}` | `{"issue":{...},"affectedIssues":[...]}` |
+| `/api/issues/{id}/update` | `{"idempotencyKey":"iu1","expectedVersion":1,"scopeId":"s","title":"Improve layout","description":"New scope","acceptanceCriteria":"Passes review"}` | `{"issue":{...}}` |
+| `/api/issues/{id}/dependencies` | `{"idempotencyKey":"dep1","expectedVersion":2,"scopeId":"s","requiresIssueIds":["i2"]}` | `{"issue":{...}}` |
+| `/api/issues/{id}/move` | `{"idempotencyKey":"m1","expectedVersion":1,"status":"todo","nextSiblingId":null,"action":"authorize","scopeId":"s"}` | `{"issue":{...}}` |
+| `/api/issues/{id}/priority` | `{"idempotencyKey":"pr2","expectedVersion":2,"priority":"urgent"}` | `{"issue":{...}}` |
+| `/api/issues/{id}/assign` | `{"idempotencyKey":"a1","expectedVersion":2,"profileId":"fake","scopeId":"s"}` | `{"issue":{...}}` |
+| `/api/issues/{id}/reviews` | `{"idempotencyKey":"r1","expectedVersion":4,"revisionId":"v1","verdict":"request_changes","feedback":"Narrow the sidebar"}` | `{"issue":{...}}` |
+| `/api/issues/{id}/complete` | `{"idempotencyKey":"d1","expectedVersion":7}` | `{"issue":{...}}` |
 
-Errors include 400 invalid_input, 403 forbidden, 404 not_found and 409 conflicts. Examples are `{"error":"stale_version","currentVersion":5}`, `{"error":"stale_revision","revisionId":"v1","currentRevisionId":"v2"}`, `{"error":"idempotency_conflict"}`, `{"error":"active_run"}`, `{"error":"stale_scope"}`, `{"error":"invalid_anchor"}`, `{"error":"invalid_transition"}` and `{"error":"completion_blocked"}`. Refresh on conflict and require a new explicit decision.
+**Projects and epics.** Project `key` and `id` are immutable; `description` is optional on create (defaults to `""`) and required on update. `project.archive` fails with `409 active_run` if any issue in the project has a running run, or `409 archived_project` if already archived; `project.restore` fails with `409 invalid_transition` if the project is already active. Epic `description` is optional on create and required on update. Renaming an epic keeps its stable `id` without rewriting issue scopes. `epic.delete` rejects epics referenced by any issue (`409 epic_not_empty`), never cascades issues, returns `{"deletedEpicId","version"}` (prior version + 1) and records an immutable `epic.deleted` tombstone event and receipt.
+
+**Issue creation and epic membership.** Issue create requires `title`, `idempotencyKey` and `expectedVersion`; defaults are `backlog`, `none`, empty strings and no parent. Only root issues store `epic_id`. When creating a child (`parentId` set), omitting `epicId` inherits the root's epic, explicit `null` is valid only when the root has no epic, and an explicit ID is valid only when it matches the root's epic. Grandchildren, done/cancelled parents, and unknown or cross-project `parentId`/`epicId` return `400 invalid_input`. `POST /api/issues/{id}/epic` requires the `epicId` key (`string` or `null`), targets root issues only, rejects running runs on the root or any direct child (`409 active_run`), atomically increments versions and emits `issue.epic_changed` events for the root and all direct children (`affectedIssues` sorted by `id`, `[]` if none), and does not alter `scopeId`.
+
+**Issue scope updates and dependencies.** `POST /api/issues/{id}/update` pins `expectedVersion` and current `scopeId` (`409 stale_scope` on mismatch) and rejects archived projects and active runs. If trimmed `title`, `description` or `acceptanceCriteria` changed, it appends a new immutable `scope_version` (`number + 1`) and updates `scopeId`; if all three values are unchanged, it keeps the existing `scopeId` without creating a duplicate `scope_version`. In both cases it resets the issue to `backlog`, clears `blockedReason` and increments `version`. Prior scopes, assignments and revisions remain immutable. `POST /api/issues/{id}/dependencies` atomically replaces the issue's explicit same-project dependency set (distinct non-self IDs; unknown or cross-project IDs return `400 invalid_input`), rejects cycles (`409 dependency_cycle`) across explicit `issue -> required issue` edges combined with implicit `parent -> child` completion edges, resets the issue to `backlog` with `blockedReason: null`, and increments `version` without changing `scopeId`. The web client pins both commands to the `version` and `scopeId` its draft started from. It resends the original key and body only to retry an unknown outcome. After a conflict, it keeps the draft and sends a new command only when the owner saves again.
+
+**Board transitions, assignment, reviews and completion.** Move inserts before `nextSiblingId` (omit or `null` to append) within the destination status and same parent. Use `reorder` for same status, `authorize` for `backlog -> todo`, `withdraw` for `todo -> backlog`, `block` with nonblank `reason` for `todo -> blocked`, `resolve` for `blocked -> todo`, `cancel` for open `-> cancelled` and `reopen` for `done`/`cancelled -> backlog`. Always pass `scopeId` on `move` and `assign`. Reordering never creates a scope version. `authorize`, `resolve`, `assign`, `reviews` with `request_changes`, and `complete` require all explicit dependencies to be `done` (`409 dependency_blocked`). Active runs lock moves, scope/dependency edits, epic changes, assign, reviews and complete (priority remains editable during an active run). Use `assign` to start from `todo` or `backlog` with an enabled specialist (`403 forbidden` if the specialist actor is disabled). Poll issue and run every 500 ms until `activeRun` clears, then refresh artifacts. Fixture runs take about two seconds.
+
+Review verdicts are `feedback` (comment only), `reject`, `request_changes` and `accept`. All except `accept` require nonblank `feedback`. Pass the exact displayed `revisionId`. Reviews reject non-head revisions (`409 stale_revision`), revisions produced under an older scope (`409 stale_scope`), and non-`in_review` issues (`409 invalid_transition`). `request_changes` starts a follow-up run on that base revision. `accept` leaves status `in_review`. `complete` requires `in_review` status, no `blockedReason`, no open children (`status` other than `done`/`cancelled`), all explicit dependencies `done` (`409 dependency_blocked`), at least one artifact, and every required artifact's current head revision produced under the issue's current `scopeId` (`409 stale_scope`) with latest non-`feedback` verdict `accept` (otherwise `409 completion_blocked`).
+
+**Archived project behavior (current implementation).** Archived projects remain readable across project, epic, board, issue, run, artifact, revision and file reads. Planning and dispatch mutations (`project.update`, `project.archive`, `epic.create`, `epic.update`, `epic.delete`, `issue.create`, `issue.epic`, `issue.update`, `issue.dependencies`, `issue.priority`, `issue.move`, `issue.assign`, and `reviews` with `verdict: "request_changes"`) return `409 archived_project`. Non-dispatch review verdicts (`feedback`, `accept`, `reject`) on current-scope head revisions and `POST /api/issues/{id}/complete` (when all completion preconditions are satisfied) are not blocked by `archived_project`. Call `POST /api/projects/{key}/restore` to resume planning or dispatch on an archived project.
+
+**Errors.** Responses include `400 {"error":"invalid_input"}`, `403 {"error":"forbidden"}`, `404 {"error":"not_found"}` and `409` conflicts: `{"error":"stale_version","currentVersion":5}`, `{"error":"stale_revision","revisionId":"v1","currentRevisionId":"v2"}`, `{"error":"idempotency_conflict"}`, `{"error":"duplicate_project_key"}`, `{"error":"archived_project"}`, `{"error":"active_run"}`, `{"error":"epic_not_empty"}`, `{"error":"stale_scope"}`, `{"error":"dependency_cycle"}`, `{"error":"dependency_blocked"}`, `{"error":"invalid_anchor"}`, `{"error":"invalid_transition"}` and `{"error":"completion_blocked"}`. Refresh on conflict and require a new explicit decision.
 
 ## Evidence
 
-- `GET /api/issues/{id}/run` returns `{"run":{"id":"r","state":"running","progress":50,"message":"Building fixture"}}` or `{"run":null}`. Progress is 0–100. Terminal state is succeeded.
-- `GET /api/artifacts` and `GET /api/issues/{id}/artifacts` return the same envelope, newest head first, revisions oldest first. Kinds are html and markdown. Verdict is null until reviewed. Times are UTC. Use the file URL directly in a sandboxed iframe for HTML or fetch as text for Markdown.
+- `GET /api/issues/{id}/run` returns `{"run":{"id":"r","state":"running","progress":50,"message":"Building fixture"}}` or `{"run":null}`. Progress is 0–100. Terminal state is `succeeded`.
+- `GET /api/artifacts` and `GET /api/issues/{id}/artifacts` return the same envelope, newest head first, revisions oldest first. Kinds are `html` and `markdown`. Verdict is `null` until reviewed. Times are UTC. Use the file URL directly in a sandboxed iframe for HTML or fetch as text for Markdown.
 - `GET /api/revisions/{id}` returns the single revision object. `GET /api/revisions/{id}/files/{name}` returns retained trusted bytes for that revision only.
 
 ```json
@@ -50,5 +145,5 @@ Errors include 400 invalid_input, 403 forbidden, 404 not_found and 409 conflicts
 
 ## Home fixtures
 
-- `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":"primary","threads":[{"id":"primary","kind":"primary","title":"Home","messages":[{"role":"owner","text":"What is pending?"}]}]}`. Dedicated threads have kind dedicated. Roles are owner and coordinator.
+- `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":"primary","threads":[{"id":"primary","kind":"primary","title":"Home","messages":[{"role":"owner","text":"What is pending?"}]}]}`. Dedicated threads have kind `dedicated`. Roles are `owner` and `coordinator`.
 - `GET /api/decisions` returns `{"decisions":[{"id":"d1","threadId":"layout","iteration":1,"issueKey":"WEB-1","action":"Review layout","consequence":"Use the compact layout"}]}`. These two endpoints are read-only synthetic context. Use the global feed for recent artifacts.

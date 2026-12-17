@@ -1,30 +1,352 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-state="$PWD/.local"
+state="${BS_STATE_DIR:-$PWD/.local}"
 export BS_SOCKET="$state/socket"
 export PGDATA="$state/postgres"
+
 start_db() {
   install -d -m 700 "$state" "$BS_SOCKET"
   if [[ ! -e "$PGDATA/PG_VERSION" ]]; then
     initdb -U shores -A trust --locale=C --encoding=UTF8 >/dev/null
   fi
-  if ! pg_ctl status >/dev/null; then
+  if ! pg_ctl status >/dev/null 2>&1; then
     pg_ctl -l "$state/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET'" -w start
   fi
 }
+
 stop_db() {
-  if [[ -d "$PGDATA" ]] && pg_ctl status >/dev/null; then pg_ctl -m fast -w stop; fi
+  if [[ -d "$PGDATA" ]] && pg_ctl status >/dev/null 2>&1; then
+    pg_ctl -m fast -w stop
+  fi
 }
+
+pid_running() {
+  local pid="$1" stat
+  [[ -n "$pid" && -r "/proc/$pid/stat" ]] || return 1
+  stat=$(<"/proc/$pid/stat")
+  stat="${stat##*) }"
+  [[ "${stat%% *}" != "Z" ]]
+}
+
+read_bound_url() {
+  local log="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" == "Black Shores API on http://"*'/api/ready' ]]; then
+      printf '%s\n' "${line#Black Shores API on }"
+      return 0
+    fi
+  done <"$log"
+  return 1
+}
+
+probe_ready() {
+  python3 - "$1" <<'PY'
+import sys
+import urllib.request
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+try:
+    with opener.open(sys.argv[1], timeout=1.0) as resp:
+        body = resp.read().decode("utf-8", errors="replace").strip()
+        sys.exit(0 if resp.status == 200 and body == "ready" else 1)
+except Exception:
+    sys.exit(1)
+PY
+}
+
+prepare_isolated_web() {
+  python3 - "$1" "$2" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+src_web = Path(sys.argv[1]).resolve()
+dst_web = Path(sys.argv[2]).resolve()
+if src_web == dst_web:
+    sys.exit(0)
+dst_web.mkdir(parents=True, exist_ok=True)
+
+managed_top_files = ("package.json", "tsconfig.json", "vite.config.ts")
+managed_dirs = ("src", "static")
+excluded_nm = {".vite", ".vite-temp", ".cache", "$app"}
+manifest_path = dst_web / ".bs-snapshot-manifest.json"
+
+
+def resolve_managed_path(rel_str: str, *, allow_top_files: bool) -> Path | None:
+    rel = Path(rel_str)
+    if rel.is_absolute() or not rel.parts or any(p in ("", ".", "..") for p in rel.parts):
+        return None
+    if rel.parts[0] in managed_dirs:
+        pass
+    elif allow_top_files and len(rel.parts) == 1 and rel.parts[0] in managed_top_files:
+        pass
+    else:
+        return None
+    candidate = dst_web / rel
+    try:
+        if not candidate.parent.resolve().is_relative_to(dst_web):
+            return None
+    except OSError:
+        return None
+    return candidate
+
+
+prev_files: set[str] = set()
+prev_dirs: set[str] = set()
+prev_nm_links: set[str] = set()
+if manifest_path.is_file():
+    try:
+        prev = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(prev, dict):
+            prev_files = {p for p in prev.get("files", []) if isinstance(p, str)}
+            prev_dirs = {p for p in prev.get("dirs", []) if isinstance(p, str)}
+            prev_nm_links = {p for p in prev.get("node_modules_links", []) if isinstance(p, str)}
+    except (OSError, json.JSONDecodeError):
+        pass
+
+curr_files: set[str] = set()
+curr_dirs: set[str] = set()
+curr_nm_links: set[str] = set()
+
+for name in managed_top_files:
+    if (src_web / name).is_file():
+        curr_files.add(name)
+
+for dirname in managed_dirs:
+    src_dir = src_web / dirname
+    if not src_dir.is_dir():
+        continue
+    for root, dirs, files in os.walk(src_dir):
+        rel_root = Path(root).relative_to(src_web)
+        curr_dirs.add(rel_root.as_posix())
+        for fname in files:
+            curr_files.add((rel_root / fname).as_posix())
+
+src_nm = src_web / "node_modules"
+dst_nm = dst_web / "node_modules"
+if src_nm.is_dir():
+    for entry in src_nm.iterdir():
+        if entry.name not in excluded_nm:
+            curr_nm_links.add(entry.name)
+
+# Reconcile deletions only for paths owned by the previous generated snapshot manifest.
+for rel_str in sorted(prev_files - curr_files):
+    target = resolve_managed_path(rel_str, allow_top_files=True)
+    if target is not None and (target.is_symlink() or target.is_file()):
+        target.unlink()
+
+for rel_str in sorted(prev_dirs - curr_dirs, key=lambda p: p.count("/"), reverse=True):
+    target = resolve_managed_path(rel_str, allow_top_files=False)
+    if target is not None and target.is_dir() and not target.is_symlink():
+        try:
+            target.rmdir()
+        except OSError:
+            pass
+
+for name in sorted(prev_nm_links - curr_nm_links):
+    if "/" in name or name in ("", ".", "..") or name in excluded_nm:
+        continue
+    link = dst_nm / name
+    if link.is_symlink():
+        link.unlink()
+
+for rel_str in sorted(curr_dirs):
+    (dst_web / rel_str).mkdir(parents=True, exist_ok=True)
+
+for rel_str in sorted(curr_files):
+    sfile = src_web / rel_str
+    dfile = dst_web / rel_str
+    dfile.parent.mkdir(parents=True, exist_ok=True)
+    data = sfile.read_bytes()
+    if dfile.is_symlink():
+        dfile.unlink()
+    if not dfile.exists() or dfile.read_bytes() != data:
+        dfile.write_bytes(data)
+
+managed_nm_links: set[str] = set()
+dst_nm.mkdir(parents=True, exist_ok=True)
+if src_nm.is_dir():
+    for name in sorted(curr_nm_links):
+        entry = src_nm / name
+        link = dst_nm / name
+        if link.is_symlink():
+            if os.readlink(link) != str(entry):
+                link.unlink()
+                link.symlink_to(entry)
+            managed_nm_links.add(name)
+        elif link.exists():
+            continue
+        else:
+            link.symlink_to(entry)
+            managed_nm_links.add(name)
+
+manifest_data = (
+    json.dumps(
+        {
+            "version": 1,
+            "files": sorted(curr_files),
+            "dirs": sorted(curr_dirs),
+            "node_modules_links": sorted(managed_nm_links),
+        },
+        indent=2,
+    )
+    + "\n"
+)
+manifest_path.write_text(manifest_data, encoding="utf-8")
+PY
+}
+
+run_up() {
+  api=""
+  web=""
+  web_pgid=""
+  api_log=""
+  signaled=0
+  cleaned=0
+  web_reaped=0
+
+  cleanup() {
+    (( cleaned )) && return 0
+    cleaned=1
+    if [[ -n "$web_pgid" ]]; then
+      kill -TERM -- "-$web_pgid" 2>/dev/null || true
+    fi
+    if [[ -n "$api" ]]; then
+      kill -TERM "$api" 2>/dev/null || true
+    fi
+    local deadline=$((SECONDS + 5))
+    while (( SECONDS < deadline )); do
+      if [[ -n "$api" ]] && ! pid_running "$api"; then
+        wait "$api" 2>/dev/null || true
+        api=""
+      fi
+      if [[ -n "$web" && $web_reaped -eq 0 ]] && ! pid_running "$web"; then
+        wait "$web" 2>/dev/null || true
+        web_reaped=1
+      fi
+      local alive=0
+      if [[ -n "$api" ]]; then
+        alive=1
+      fi
+      if [[ -n "$web_pgid" ]] && { (( web_reaped == 0 )) || kill -0 -- "-$web_pgid" 2>/dev/null; }; then
+        alive=1
+      fi
+      (( alive == 0 )) && break
+      sleep 0.1
+    done
+    if [[ -n "$web_pgid" ]] && kill -0 -- "-$web_pgid" 2>/dev/null; then
+      kill -KILL -- "-$web_pgid" 2>/dev/null || true
+    fi
+    if [[ -n "$api" ]] && kill -0 "$api" 2>/dev/null; then
+      kill -KILL "$api" 2>/dev/null || true
+    fi
+    if [[ -n "$web" && $web_reaped -eq 0 ]]; then
+      wait "$web" 2>/dev/null || true
+    fi
+    if [[ -n "$api" ]]; then
+      wait "$api" 2>/dev/null || true
+    fi
+    if [[ -n "$api_log" ]]; then
+      rm -f -- "$api_log"
+    fi
+  }
+
+  on_signal() {
+    signaled=1
+    exit 0
+  }
+
+  trap on_signal INT TERM
+  trap cleanup EXIT
+
+  start_db
+  cargo build --locked
+
+  api_log=$(mktemp)
+  target/debug/black-shores >"$api_log" &
+  api=$!
+
+  local ready_url="" deadline=$((SECONDS + 15))
+  while (( SECONDS < deadline )); do
+    if ! pid_running "$api"; then
+      local api_rc=0
+      wait "$api" || api_rc=$?
+      api=""
+      cat "$api_log" >&2 || true
+      echo "Black Shores API failed to start (exit $api_rc)." >&2
+      if (( api_rc == 0 )); then exit 1; else exit "$api_rc"; fi
+    fi
+    if ready_url=$(read_bound_url "$api_log"); then
+      cat "$api_log"
+      break
+    fi
+    sleep 0.1
+  done
+
+  if [[ -z "$ready_url" ]]; then
+    echo "Timed out waiting for Black Shores API to bind." >&2
+    exit 1
+  fi
+
+  local is_ready=0
+  deadline=$((SECONDS + 15))
+  while (( SECONDS < deadline )); do
+    if ! pid_running "$api"; then
+      local api_rc=0
+      wait "$api" || api_rc=$?
+      api=""
+      echo "Black Shores API exited before becoming ready (exit $api_rc)." >&2
+      if (( api_rc == 0 )); then exit 1; else exit "$api_rc"; fi
+    fi
+    if probe_ready "$ready_url"; then
+      is_ready=1
+      break
+    fi
+    sleep 0.1
+  done
+
+  if (( is_ready == 0 )); then
+    echo "Timed out waiting for $ready_url." >&2
+    exit 1
+  fi
+
+  local bound_addr="${ready_url#http://}"
+  bound_addr="${bound_addr%/api/ready}"
+  export BS_ADDR="$bound_addr"
+
+  local web_dir="$PWD/apps/web"
+  if [[ -n "${BS_STATE_DIR:-}" || -n "${BS_WEB_DIR:-}" ]]; then
+    web_dir="${BS_WEB_DIR:-$state/web}"
+    prepare_isolated_web "$PWD/apps/web" "$web_dir"
+  fi
+
+  local web_args=()
+  if [[ -n "${BS_WEB_PORT:-}" ]]; then
+    web_args=(-- --port "$BS_WEB_PORT" --strictPort)
+  fi
+
+  python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+    npm --prefix "$web_dir" run dev ${web_args[@]+"${web_args[@]}"} &
+  web=$!
+  web_pgid=$web
+
+  local rc=0
+  wait -n "$api" "$web" || rc=$?
+  if (( signaled == 0 )); then
+    if ! pid_running "$api"; then
+      wait "$api" 2>/dev/null || true
+      api=""
+      echo "Black Shores API exited unexpectedly." >&2
+      if (( rc == 0 )); then exit 1; else exit "$rc"; fi
+    fi
+    exit "$rc"
+  fi
+}
+
 case "${1:-up}" in
-  up)
-    start_db
-    cargo build --locked
-    target/debug/black-shores &
-    api=$!
-    trap 'kill "$api" 2>/dev/null || true; wait "$api" || true' EXIT
-    npm --prefix apps/web run dev
-    ;;
+  up) run_up ;;
   migrate) start_db; cargo run --locked -- migrate ;;
   api) start_db; exec cargo run --locked ;;
   stop) stop_db ;;

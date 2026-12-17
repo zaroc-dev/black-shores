@@ -1,11 +1,19 @@
 use crate::{
     api::{Error, Result, database, forbidden, invalid, missing},
-    fake,
+    epics, fake, projects, scopes,
 };
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_postgres::Transaction;
+
+fn deserialize_some<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
 
 #[derive(Deserialize)]
 #[serde(
@@ -22,6 +30,8 @@ enum Command {
         acceptance_criteria: String,
         priority: Option<String>,
         parent_id: Option<String>,
+        #[serde(default, deserialize_with = "deserialize_some")]
+        epic_id: Option<Option<String>>,
     },
     Priority {
         priority: String,
@@ -49,7 +59,7 @@ enum Command {
     },
 }
 
-fn conflict(name: &str) -> Error {
+pub(crate) fn conflict(name: &str) -> Error {
     Error(StatusCode::CONFLICT, json!({"error":name}))
 }
 
@@ -60,7 +70,7 @@ fn priority(value: &str) -> Result<&str> {
     }
 }
 
-fn check_version(actual: i32, expected: i64) -> Result<()> {
+pub(crate) fn check_version(actual: i32, expected: i64) -> Result<()> {
     if i64::from(actual) != expected {
         return Err(Error(
             StatusCode::CONFLICT,
@@ -93,6 +103,7 @@ pub async fn submit(op: &str, target: &str, mut body: Value) -> Result<Value> {
         eligible(&tx).await?;
     }
     let request = json!([target, body]).to_string();
+    let original = body.clone();
     let fields = body.as_object_mut().ok_or_else(invalid)?;
     let key = fields
         .remove("idempotencyKey")
@@ -119,91 +130,152 @@ pub async fn submit(op: &str, target: &str, mut body: Value) -> Result<Value> {
             Err(conflict("idempotency_conflict"))
         };
     }
-    let cmd: Command = serde_json::from_value(json!({(op):body})).map_err(|_| invalid())?;
-    let (id, kind) = match cmd {
-        Command::Create {
-            title,
-            description,
-            acceptance_criteria,
-            priority: level,
-            parent_id,
-        } => {
-            let p = tx
-                .query_opt(
-                    "SELECT version
-                    FROM project p
-                    JOIN local_workspace w ON p.workspace_id=w.id
-                    WHERE key=$1",
-                    &[&target],
+    let result: Value = if op.starts_with("project.") {
+        projects::execute(&tx, op, target, actor, &key, expected, &original, body).await?
+    } else if op.starts_with("epic.") || op == "issue.epic" {
+        epics::execute(&tx, op, target, actor, &key, expected, &original, body).await?
+    } else if op == "issue.update" || op == "issue.dependencies" {
+        scopes::execute(&tx, op, target, actor, &key, expected, body).await?
+    } else {
+        let cmd: Command = serde_json::from_value(json!({(op):body})).map_err(|_| invalid())?;
+        let (id, kind) = match cmd {
+            Command::Create {
+                title,
+                description,
+                acceptance_criteria,
+                priority: level,
+                parent_id,
+                epic_id,
+            } => {
+                if target.len() > 200 {
+                    return Err(invalid());
+                }
+                let p = tx
+                    .query_opt(
+                        "SELECT p.id::text, p.version, p.archived_at IS NOT NULL
+                        FROM project p
+                        JOIN local_workspace w ON p.workspace_id=w.id
+                        WHERE key=$1",
+                        &[&target],
+                    )
+                    .await?
+                    .ok_or_else(missing)?;
+                let project_id: String = p.get(0);
+                let project_version: i32 = p.get(1);
+                let archived: bool = p.get(2);
+                check_version(project_version, expected)?;
+                if archived {
+                    return Err(conflict("archived_project"));
+                }
+                let trimmed_title = projects::validate_name(&title)?;
+                projects::validate_description(&description)?;
+                projects::validate_description(&acceptance_criteria)?;
+                let stored_epic_id: Option<&str> = if let Some(parent) = &parent_id {
+                    if parent.len() > 200 {
+                        return Err(invalid());
+                    }
+                    let parent_row = tx
+                        .query_opt(
+                            "SELECT i.epic_id
+                             FROM issue i
+                             WHERE i.id=$1 AND i.project_id=$2::text::uuid
+                               AND i.parent_id IS NULL
+                               AND i.status NOT IN ('done','cancelled')",
+                            &[parent, &project_id],
+                        )
+                        .await?
+                        .ok_or_else(invalid)?;
+                    let root_epic_id: Option<String> = parent_row.get(0);
+                    match &epic_id {
+                        None => {}
+                        Some(None) if root_epic_id.is_some() => return Err(invalid()),
+                        Some(Some(eid))
+                            if eid.len() > 200 || root_epic_id.as_deref() != Some(eid.as_str()) =>
+                        {
+                            return Err(invalid());
+                        }
+                        Some(_) => {}
+                    }
+                    None
+                } else if let Some(Some(eid)) = &epic_id {
+                    if eid.len() > 200 {
+                        return Err(invalid());
+                    }
+                    tx.query_opt(
+                        "SELECT 1 FROM epic WHERE id=$1 AND project_id=$2::text::uuid",
+                        &[eid, &project_id],
+                    )
+                    .await?
+                    .ok_or_else(invalid)?;
+                    Some(eid.as_str())
+                } else {
+                    None
+                };
+                let level = priority(level.as_deref().unwrap_or("none"))?;
+                let id: String = tx
+                    .query_one(
+                        "WITH p AS (
+                        UPDATE project SET next_issue_number=next_issue_number+1, version=version+1
+                        WHERE key=$1 AND workspace_id=(SELECT id FROM local_workspace)
+                        RETURNING id,next_issue_number-1 AS num
+                     )
+                     INSERT INTO issue(project_id,number,title,parent_id,epic_id,priority,position)
+                     SELECT p.id,p.num,$2,$3,$4,$5,
+                            coalesce((SELECT max(position) FROM issue WHERE project_id=p.id),0)+1
+                     FROM p RETURNING id",
+                        &[&target, &trimmed_title, &parent_id, &stored_epic_id, &level],
+                    )
+                    .await?
+                    .get(0);
+                tx.query_one(
+                    "SELECT add_scope($1,$2,$3)",
+                    &[&id, &description, &acceptance_criteria],
                 )
-                .await?
-                .ok_or_else(missing)?;
-            check_version(p.get(0), expected)?;
-            if title.trim().is_empty() {
-                return Err(invalid());
-            }
-            if let Some(parent) = &parent_id {
-                tx.query_opt(
-                    "SELECT FROM issue_json WHERE id=$1 AND project_key=$2
-                     AND doc->>'parentId' IS NULL
-                     AND doc->>'status' NOT IN ('done','cancelled')",
-                    &[parent, &target],
-                )
-                .await?
-                .ok_or_else(invalid)?;
-            }
-            let level = priority(level.as_deref().unwrap_or("none"))?;
-            let id: String = tx
-                .query_one(
-                    "WITH p AS (
-                    UPDATE project SET next_issue_number=next_issue_number+1, version=version+1
-                    WHERE key=$1 AND workspace_id=(SELECT id FROM local_workspace)
-                    RETURNING id,next_issue_number-1 AS num
-                 )
-                 INSERT INTO issue(project_id,number,title,parent_id,priority,position)
-                 SELECT p.id,p.num,$2,$3,$4,
-                        coalesce((SELECT max(position) FROM issue WHERE project_id=p.id),0)+1
-                 FROM p RETURNING id",
-                    &[&target, &title.trim(), &parent_id, &level],
-                )
-                .await?
-                .get(0);
-            tx.query_one(
-                "SELECT add_scope($1,$2,$3)",
-                &[&id, &description, &acceptance_criteria],
-            )
-            .await?;
-            (id, "issue.created")
-        }
-        other => {
-            let issue: Value = tx
-                .query_opt("SELECT doc FROM issue_json WHERE id=$1", &[&target])
-                .await?
-                .ok_or_else(missing)?
-                .get(0);
-            check_version(issue["version"].as_i64().unwrap() as i32, expected)?;
-            let kind = apply(&tx, target, &issue, other).await?;
-            tx.execute("UPDATE issue SET version=version+1 WHERE id=$1", &[&target])
                 .await?;
-            (target.to_owned(), kind)
-        }
-    };
-    let result: Value = tx
-        .query_one(
-            "SELECT jsonb_build_object('issue',doc) FROM issue_json WHERE id=$1",
-            &[&id],
+                projects::record_planning_event(
+                    &tx,
+                    "project",
+                    &project_id,
+                    project_version + 1,
+                    actor,
+                    "project.issue_created",
+                    &original,
+                    &key,
+                )
+                .await?;
+                (id, "issue.created")
+            }
+            other => {
+                let issue: Value = tx
+                    .query_opt("SELECT doc FROM issue_json WHERE id=$1", &[&target])
+                    .await?
+                    .ok_or_else(missing)?
+                    .get(0);
+                check_version(issue["version"].as_i64().unwrap() as i32, expected)?;
+                let kind = apply(&tx, target, &issue, other).await?;
+                tx.execute("UPDATE issue SET version=version+1 WHERE id=$1", &[&target])
+                    .await?;
+                (target.to_owned(), kind)
+            }
+        };
+        let result: Value = tx
+            .query_one(
+                "SELECT jsonb_build_object('issue',doc) FROM issue_json WHERE id=$1",
+                &[&id],
+            )
+            .await?
+            .get(0);
+        tx.execute(
+            "INSERT INTO
+                domain_event(workspace_id,issue_id,version,actor_id,kind,payload,correlation_id)
+                SELECT w.id,i.id,i.version,$2,$3,$4,$5
+                FROM local_workspace w,issue i
+                WHERE i.id=$1",
+            &[&id, &actor, &kind, &body, &key],
         )
-        .await?
-        .get(0);
-    tx.execute(
-        "INSERT INTO
-            domain_event(workspace_id,issue_id,version,actor_id,kind,payload,correlation_id)
-            SELECT w.id,i.id,i.version,$2,$3,$4,$5
-            FROM local_workspace w,issue i
-            WHERE i.id=$1",
-        &[&id, &actor, &kind, &body, &key],
-    )
-    .await?;
+        .await?;
+        result
+    };
     tx.execute(
         "INSERT INTO
             command_receipt(workspace_id,actor_id,operation,idempotency_key,request_digest,result)
@@ -233,6 +305,13 @@ async fn apply(
     cmd: Command,
 ) -> Result<&'static str> {
     let status = issue["status"].as_str().unwrap();
+    if matches!(
+        cmd,
+        Command::Priority { .. } | Command::Move { .. } | Command::Assign { .. }
+    ) && projects::issue_project_archived(tx, id).await?
+    {
+        return Err(conflict("archived_project"));
+    }
     if issue["activeRun"] == true
         && !matches!(cmd, Command::Finish { .. } | Command::Priority { .. })
     {
@@ -272,6 +351,9 @@ async fn apply(
                 (s, "cancel", "cancelled") if !matches!(s, "done" | "cancelled") => None,
                 _ => return Err(conflict("invalid_transition")),
             };
+            if matches!(action.as_str(), "authorize" | "resolve") {
+                scopes::ensure_dependencies_done(tx, id).await?;
+            }
             let changed = tx
                 .execute(
                     "WITH siblings AS (
@@ -319,37 +401,54 @@ async fn apply(
             verdict,
             feedback,
         } => {
-            let head: String = tx
+            if !matches!(
+                verdict.as_str(),
+                "feedback" | "accept" | "reject" | "request_changes"
+            ) || (verdict != "accept" && feedback.trim().is_empty())
+            {
+                return Err(invalid());
+            }
+            let row = tx
                 .query_opt(
-                    "SELECT a.current_revision_id
+                    "SELECT a.current_revision_id, asg.scope_id, i.current_scope_id
                     FROM artifact a
+                    JOIN issue i ON i.id=a.issue_id
                     JOIN revision r ON r.artifact_id=a.id
+                    JOIN run rn ON rn.id=r.run_id AND rn.issue_id=r.issue_id
+                    JOIN assignment asg ON asg.id=rn.assignment_id AND asg.issue_id=rn.issue_id
                     WHERE a.issue_id=$1 AND r.id=$2",
                     &[&id, &revision_id],
                 )
                 .await?
-                .ok_or_else(missing)?
-                .get(0);
+                .ok_or_else(missing)?;
+            let head: String = row.get(0);
+            let rev_scope_id: String = row.get(1);
+            let current_scope_id: String = row.get(2);
             if head != revision_id {
                 return Err(Error(
                     StatusCode::CONFLICT,
                     json!({"error":"stale_revision","revisionId":revision_id,"currentRevisionId":head}),
                 ));
             }
+            if rev_scope_id != current_scope_id {
+                return Err(conflict("stale_scope"));
+            }
             if status != "in_review" {
                 return Err(conflict("invalid_transition"));
-            }
-            if verdict != "accept" && feedback.trim().is_empty() {
-                return Err(invalid());
             }
             let (kind, follow) = match verdict.as_str() {
                 "feedback" => ("revision.feedback", None),
                 "accept" => ("revision.accepted", None),
                 "reject" => ("revision.rejected", None),
-                "request_changes" => (
-                    "revision.changes_requested",
-                    Some(start(tx, id, Some(&revision_id), &feedback).await?),
-                ),
+                "request_changes" => {
+                    if projects::issue_project_archived(tx, id).await? {
+                        return Err(conflict("archived_project"));
+                    }
+                    (
+                        "revision.changes_requested",
+                        Some(start(tx, id, Some(&revision_id), &feedback).await?),
+                    )
+                }
                 _ => return Err(invalid()),
             };
             tx.execute(
@@ -361,25 +460,41 @@ async fn apply(
             Ok(kind)
         }
         Command::Complete {} => {
-            if status != "in_review"
-                || tx
-                    .execute(
-                        "UPDATE issue SET status='done',position=(SELECT max(position)+1 FROM issue)
-                         WHERE id=$1 AND blocked_reason IS NULL
-                         AND NOT EXISTS (
-                            SELECT FROM issue WHERE parent_id=$1 AND status NOT IN ('done','cancelled')
-                         )
-                         AND EXISTS (SELECT FROM artifact WHERE issue_id=$1)
-                         AND NOT EXISTS (
-                            SELECT FROM artifact a WHERE a.issue_id=$1 AND required
-                            AND (SELECT verdict FROM review
-                                 WHERE revision_id=a.current_revision_id AND verdict<>'feedback'
-                                 ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 'accept'
-                         )",
-                        &[&id],
-                    )
-                    .await?
-                    == 0
+            if status != "in_review" {
+                return Err(conflict("completion_blocked"));
+            }
+            scopes::ensure_dependencies_done(tx, id).await?;
+            scopes::ensure_required_artifacts_current_scope(tx, id).await?;
+            if tx
+                .execute(
+                    "UPDATE issue SET status='done',position=(SELECT max(position)+1 FROM issue)
+                     WHERE id=$1 AND blocked_reason IS NULL
+                     AND NOT EXISTS (
+                        SELECT FROM issue WHERE parent_id=$1 AND status NOT IN ('done','cancelled')
+                     )
+                     AND NOT EXISTS (
+                        SELECT FROM issue_dependency d
+                        JOIN issue req ON req.id=d.requires_issue_id AND req.project_id=d.project_id
+                        WHERE d.issue_id=$1 AND req.status<>'done'
+                     )
+                     AND EXISTS (SELECT FROM artifact WHERE issue_id=$1)
+                     AND NOT EXISTS (
+                        SELECT FROM artifact a
+                        JOIN revision r ON r.id=a.current_revision_id AND r.artifact_id=a.id
+                        JOIN run rn ON rn.id=r.run_id AND rn.issue_id=r.issue_id
+                        JOIN assignment asg ON asg.id=rn.assignment_id AND asg.issue_id=rn.issue_id
+                        WHERE a.issue_id=$1 AND a.required
+                        AND (
+                            asg.scope_id IS DISTINCT FROM issue.current_scope_id
+                            OR (SELECT verdict FROM review
+                                WHERE revision_id=a.current_revision_id AND verdict<>'feedback'
+                                ORDER BY id DESC LIMIT 1) IS DISTINCT FROM 'accept'
+                        )
+                     )",
+                    &[&id],
+                )
+                .await?
+                == 0
             {
                 return Err(conflict("completion_blocked"));
             }
@@ -399,6 +514,10 @@ async fn start(
     base: Option<&str>,
     instructions: &str,
 ) -> Result<String> {
+    if projects::issue_project_archived(tx, id).await? {
+        return Err(conflict("archived_project"));
+    }
+    scopes::ensure_dependencies_done(tx, id).await?;
     eligible(tx).await?;
     let assignment: String = tx
         .query_one(

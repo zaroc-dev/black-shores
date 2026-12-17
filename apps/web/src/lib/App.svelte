@@ -157,7 +157,7 @@
             </button>
           {/each}
           {#if group.title === 'Projects'}
-            {#each ui.data.projects.filter((p) => p.pinned) as p, index}
+            {#each ui.data.projects.filter((p) => p.pinned && !p.archivedAt) as p, index}
               <button
                 class:chosen={ui.view === 'Project' && ui.project === p.key}
                 onclick={() => ui.go('Project', p.key)}
@@ -216,8 +216,12 @@
       {#if ui.isHttp && ui.loadError}
         <div class="banner" role="alert">
           <span>{ui.loadError}</span>
-          <button class="secondary push" onclick={() => ui.init()}>Retry</button>
+          <button class="secondary push" disabled={ui.loading} onclick={() => ui.init()}>
+            {ui.loading ? 'Retrying…' : 'Retry'}
+          </button>
         </div>
+      {:else if ui.isHttp && ui.loading}
+        <div class="banner info" role="status">Loading workspace from the local API…</div>
       {:else if ui.conflict && !ui.drawer}
         <div class="banner" role="alert">
           <span>{ui.conflict}</span>
@@ -304,7 +308,7 @@
             <button class="line" onclick={() => ui.go(n)}><ChevronRight />{n}</button>
           {/each}
         </div>
-      {:else}<Editor {ui} />{/if}
+      {:else}{#key ui.drawer}<Editor {ui} />{/key}{/if}
     {/if}
   </div>
 </dialog>
@@ -322,5 +326,10 @@
     background: #281f16;
     color: #ffe3ba;
     font-size: 13px;
+  }
+  .banner.info {
+    border-color: var(--line);
+    background: transparent;
+    color: var(--text);
   }
 </style>

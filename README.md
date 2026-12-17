@@ -2,7 +2,9 @@
 
 A self-hosted workspace for assigning work to agents and reviewing what they produce. A project can be a repository, a university module, a trip or a design for a 3D printer. You own the priorities and decide what ships.
 
-**Interactive prototype.** The SvelteKit UI runs with synthetic projects, agents and outputs. Changes stay in browser storage. The optional Axum service migrates a local PostgreSQL database and reports readiness. It does not store prototype data yet. No agent, forge, host, scheduler or external account is contacted.
+**First persistent prototype.** The SvelteKit UI uses the Axum API and local PostgreSQL database for the board, issues, fixture runs, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. A deterministic demo specialist produces trusted HTML and Markdown fixtures; it does not call a real model. Home conversations and pending decisions are read-only fixtures, and the coordinator is offline. No agent provider, forge, remote host, scheduler or external account is contacted.
+
+The standalone demo and `?demo=1` use a separate browser-storage simulation. They illustrate later features as well as the first prototype; they are not connected to the database.
 
 ## Run locally
 
@@ -14,11 +16,33 @@ npm --prefix apps/web ci
 tools/dev
 ```
 
-Open the loopback address Vite prints. Settings shows database readiness. Ctrl+C stops the web process and API. Run `tools/dev stop` to stop PostgreSQL. `tools/dev migrate` starts the database and applies migrations without launching the UI. With the API stopped, `tools/dev reset` moves the development cluster to a timestamped backup and creates a new one. State lives under the ignored `.local/` directory. PostgreSQL uses a private Unix socket. The API listens on 127.0.0.1 port 3210. Set `BS_ADDR` to choose another loopback address. The browser tests use a free port, so they can run while `tools/dev` is up.
+Open the loopback address Vite prints. Startup waits for the API's actual bind address and a successful readiness check before launching the UI. A failed API startup stops the command rather than leaving a disconnected UI running. Ctrl+C or SIGTERM stops this run's web process and API; PostgreSQL remains running. Run `tools/dev stop` to stop PostgreSQL. `tools/dev migrate` starts the database and applies migrations without launching the UI. With the API stopped, `tools/dev reset` moves the development cluster to a timestamped backup and creates a new one. State lives under the ignored `.local/` directory. PostgreSQL uses a private Unix socket.
 
-For the UI alone, use `npm --prefix apps/web run dev` after installing the dependencies. For a portable copy, run `npm --prefix apps/web run demo` and open `.local/demo/demo.html` in a browser. The file embeds the UI, icons and font. File and development origins have separate browser storage. Use Settings → Reset prototype to clear the current origin. Use sample information only.
+The API defaults to `127.0.0.1:3210`. Set `BS_ADDR` to another numeric loopback address; the UI proxy follows it. `BS_ADDR=127.0.0.1:0 tools/dev` allocates a free API port and passes the resolved address to Vite. Running Vite separately requires a concrete, nonzero API port. Set `BS_WEB_PORT` to choose a fixed web port (startup fails if it is occupied), and use an absolute `BS_STATE_DIR` to keep an isolated development database outside `.local/`.
 
-## Try the prototype
+An explicit `BS_STATE_DIR` also prepares a web-source snapshot under `<state>/web`, with its own Vite cache and SvelteKit generated files; installed dependency packages are linked from the checkout. Isolated snapshots do not hot-reload edits made in the original checkout. Normal `tools/dev` uses the checkout's live sources. The browser and startup tests use isolated databases, web state and free ports, so they can run while `tools/dev` is up without bypassing Vite's process locks.
+
+If Nix reports that `nix-command` or `flakes` is disabled, use `nix --extra-experimental-features 'nix-command flakes' develop` instead of `nix develop`; no global Nix configuration change is required.
+
+For the browser-storage demo without the API, use `npm --prefix apps/web run dev` after installing the dependencies and open the printed address with `?demo=1`. For a portable copy, run `npm --prefix apps/web run demo` and open `.local/demo/demo.html` in a browser. The file embeds the UI, icons and font. File and development origins have separate browser storage. Settings → Reset prototype clears only the browser-storage demo, not PostgreSQL. Use sample information only.
+
+The API uses a local owner identity stub, not production authentication. Keep the web server and API bound to loopback; do not expose them through a public reverse proxy or use Vite's `--host 0.0.0.0`. From another computer, forward the web port over SSH (for example, `ssh -N -L 5173:127.0.0.1:5173 user@server`) and open `http://127.0.0.1:5173` locally. Substitute the host and the port Vite actually prints.
+
+## Try the persistent prototype
+
+- Home shows recent artifacts and read-only conversation/decision fixtures. Shorekeeper is offline; manual board and review actions remain usable.
+- Open Atlas, expand **1/2 subissues**, and filter by Blocked. The matching child stays visible in its parent's column.
+- Create an issue, set its priority, authorize it into Todo, and assign **Demo specialist** to start a fixture run. Refresh the browser while it runs; the issue eventually enters In review.
+- Open WEB-1, inspect Dashboard v1, and request changes with “Narrow the sidebar.” Reopen after the run finishes and compare v2 with v1. The original feedback and both retained revisions remain available.
+- Accept v2: the issue stays In review. Choose **Complete issue** separately to move it to Done. Browse both revisions in Artifacts with **Show all revisions** enabled.
+- Open Shopping report under Artifacts. This Markdown deliverable supports review and completion without Git metadata.
+- In an issue's Overview, choose **Edit scope** to change its title, description or acceptance criteria. Saving creates a new immutable scope and returns the issue to Backlog; an earlier accepted revision stays in history but no longer completes it. Choose **Edit prerequisites** to require other issues in the same project. Authorizing, starting, requesting changes and completing wait until every prerequisite is Done. Both are locked during a run and in archived projects. Nothing starts automatically.
+
+See the [local API contract](docs/api.md) for available operations and error responses. Real model execution, live coordinator chat, forge delivery, host control, knowledge/skills services and scheduled automations are not connected in this slice.
+
+## Try the browser-storage demo
+
+The standalone demo and `?demo=1` include simulated later-stage interactions:
 
 - Ask “What is blocked?” on Home. Continue in a thread, return Home and enter `/new`. Browse earlier conversations under Shorekeeper → History.
 - Open the navigation menu and choose Atlas. Expand **1/2 subissues** under WEB-12. Filter by Echo to see the blocked child in its parent’s column. Open its decision, inspect the discussion and return to it.
@@ -28,9 +52,9 @@ For the UI alone, use `npm --prefix apps/web run dev` after installing the depen
 
 ## Checks
 
-Inside the development shell, run `tools/check` after installing web dependencies. It runs the documentation check, Rust formatting and Clippy, a PostgreSQL test on a fresh isolated cluster, web formatting, type checks, both builds and browser tests. Use `CHROME_BIN` to select a Chromium executable. By default the script looks for Google Chrome and otherwise uses Playwright’s installed Chromium. Run `cargo fmt` and `npm --prefix apps/web run format` to format sources. The database test can also run separately with `tools/test-db`.
+Inside the development shell, run `tools/check` after installing web dependencies. It runs the documentation check, Rust formatting and Clippy, Rust unit tests, a PostgreSQL test on a fresh isolated cluster, startup/proxy/shutdown integration tests, web formatting, type checks, both builds and browser tests. Use `CHROME_BIN` to select a Chromium executable. By default the script looks for Google Chrome and otherwise uses Playwright’s installed Chromium. If no browser is installed, run `npm --prefix apps/web exec playwright install chromium` before the checks. Run `cargo fmt` and `npm --prefix apps/web run format` to format sources. The database test can also run separately with `tools/test-db`; startup tests run with `python3 tools/test_startup.py`.
 
-The [build plan](docs/build-plan.md) describes the path to durable work and real adapters. Its exit tests are targets. The current prototype exercises the user experience with local fixtures.
+The [build plan](docs/build-plan.md) describes the path to real workers and external adapters. Slice 1 has a PostgreSQL-backed fixture flow; its browser exit test covers an API restart between feedback and review, retained revisions, explicit completion, stale tabs and duplicate submissions. Later slices remain targets.
 
 ## Start here
 
