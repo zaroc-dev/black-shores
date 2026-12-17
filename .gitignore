@@ -6,3 +6,9 @@ result
 result-*
 /.local/
 __pycache__/
+node_modules/
+.svelte-kit/
+build/
+/target/
+test-results/
+playwright-report/

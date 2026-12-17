@@ -22,6 +22,8 @@ Draft for PostgreSQL. This is the contract to refine before migrations. Tables b
 | ForgeLink | repository_id, remote_issue_id, issue_id, upstream_version, last_synced_at, sync_state. Unique repository and remote issue |
 | Delivery | source_instance, delivery_id, payload_digest, processed_at, outcome. Unique source and delivery |
 
+Reordering updates Issue.position independently of priority and scope. Serialize moves against run starts and reject a move of an issue with an active run. Validate the sibling anchor within the same project, parent and destination status. Apply the authorized transition and the position change atomically.
+
 Use project-qualified foreign keys for parent, epic and dependency edges. Only roots store epic_id. Lock the affected graph during parent or dependency changes. Reject cycles including a child waiting on its own parent when completion requires that child. Allocate project numbers atomically. Create the first scope and set the current pointer in one transaction. Historical scopes remain addressable. When a project has no approved scope yet, planning can proceed but execution cannot.
 
 ## Definitions and execution

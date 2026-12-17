@@ -16,11 +16,16 @@ The parent stays in its own status column. A blocked child under an in-progress 
 
 ## B2 · Track status
 
+Drag a top-level card within a column to change its position or across columns to take the indicated action. Show the insertion point and consequence before drop. Offer the same actions through a keyboard and touch menu. A card with an active run stays locked in place and remains openable. Recheck the run and scope at drop time. In the local prototype, In progress indicates a live simulated run. Moving a grouped card keeps its subissues attached and preserves their individual states.
+
+Animate reordering and inline expansion briefly. Respect reduced motion. The owner can move an idle Todo card back to Backlog to withdraw it from the queue.
+
 Proposed board transitions follow this table. The UI explains rejected transitions and offers the missing action. Dragging a card cannot skip an approval.
 
 | From | Action | To |
 | --- | --- | --- |
 | Backlog | Authorize scope and queue work | Todo |
+| Todo | Withdraw from queue | Backlog |
 | Todo | Start an eligible assignment | In progress |
 | Todo or In progress | Record a blocking dependency, failure or decision | Blocked |
 | Blocked | Resolve blocker and recheck eligibility | Todo or In progress if a live run resumes |
@@ -53,5 +58,7 @@ Open the [right-hand inbox](home.md#h3--right-hand-inbox) with thread and iterat
 - Create an epic, issue and two children. Refuse a grandchild, a cross-project parent and a circular dependency. Reordering does not change scope.
 - With an in-progress parent, one completed child and one blocked child, see 1/2 on the card. Expand by keyboard, inspect both statuses and open the blocked child without visiting parent details. Return to the still-expanded card.
 - Filter by the blocked child's assignee. The matching row is visible even if the parent was collapsed and assigned to someone else. Clear the filter to restore the prior view.
+- Reorder two idle cards and reload. The order persists. Start a queued card and confirm it locks immediately. Stop the run and confirm the card can move again.
+- Drop an unreviewed output on Done. The issue stays in review with an explanation. After accepting the current revision, an explicit drop on Done completes it if no gates remain.
 - Deliver an assignment twice and a delayed edit once. One card exists. An unrelated issue and an unauthorized mention start no work.
 - Approve a proposal on the web, then click a stale Discord button. There is one decision and at most one scheduled assignment for that request.

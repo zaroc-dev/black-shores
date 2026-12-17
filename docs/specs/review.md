@@ -20,6 +20,8 @@ For delegated implementation, default the parent review to the integrated diff, 
 
 An artifact is a named output such as “Dashboard preview” or “Shopping report”. A revision is immutable evidence from one attempt. A run can produce many outputs. Record author, issue, source run, creation time, type, content digest and source revision when applicable.
 
+Use one centered, vertically scrolling column for the global and project feeds. Give every artifact a large uncropped preview, with the producer, project, issue and verdict above, then the title, type, revision and review action below. Opening the preview selects that exact revision. Closing review preserves feed position and filters.
+
 The global feed includes outputs across projects. Default to the latest deliverable per artifact, newest first. Show revision count, project, issue, producer and review state. Provide filters for project, producer, type and status, a full revision history and a toggle for intermediate outputs. Open any entry in its original issue context.
 
 Start with text, sanitized Markdown, images, downloadable files and isolated web previews. Provide a download fallback for unsupported content. Extend with PDFs, tables, 3D models and PCB viewers as demand warrants.

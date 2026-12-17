@@ -1,0 +1,15 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+      - run: nix develop -c npm --prefix apps/web ci
+      - name: Check documentation, database and UI
+        run: CHROME_BIN="$(command -v google-chrome)" nix develop -c tools/check

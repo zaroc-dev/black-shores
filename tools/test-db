@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export BS_SOCKET
+BS_SOCKET=$(mktemp -d)
+export PGDATA="$BS_SOCKET/data"
+cleanup() {
+  if pg_ctl status >/dev/null 2>&1; then pg_ctl -m fast -w stop; fi
+  rm -rf -- "$BS_SOCKET"
+}
+trap cleanup EXIT
+initdb -U shores -A trust --locale=C --encoding=UTF8 >/dev/null
+pg_ctl -l "$BS_SOCKET/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET'" -w start
+cargo test --locked -- --ignored
