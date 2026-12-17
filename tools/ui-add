@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Add shadcn-svelte components to apps/web, e.g. `tools/ui-add tooltip popover`.
+#
+# The web app imports shared code through the `#lib/*` subpath import (SvelteKit 3 deprecates the
+# `$lib` alias), but the shadcn-svelte CLI only understands tsconfig path aliases. This script
+# gives the CLI a temporary `$lib` alias, rewrites the generated imports to `#lib/…` with explicit
+# file extensions, and keeps package.json unchanged so dependency pins stay exact. Any dependency
+# the CLI asked for is printed for you to add, pinned, by hand. Requires network access.
+set -euo pipefail
+[[ $# -gt 0 ]] || { echo "usage: tools/ui-add <component>..." >&2; exit 2; }
+cd "$(dirname "$0")/../apps/web"
+
+backup=$(mktemp -d)
+cp tsconfig.json package.json package-lock.json "$backup/"
+restore() { cp "$backup"/tsconfig.json "$backup"/package.json "$backup"/package-lock.json .; rm -r "$backup"; }
+trap restore EXIT
+
+cat > tsconfig.json <<'EOF'
+{"compilerOptions":{"strict":true,"skipLibCheck":true,"baseUrl":".","paths":{"$lib":["./src/lib"],"$lib/*":["./src/lib/*"]}},"include":["src"]}
+EOF
+npx -y shadcn-svelte@1.8.2 add -y --no-deps-install "$@"
+
+python3 - "$backup/package.json" <<'EOF'
+import json, os, re, sys
+from pathlib import Path
+
+lib = Path('src/lib')
+
+def target(path):
+    if path.endswith(('.svelte', '.ts')):
+        return path
+    if path.endswith('.js'):
+        return path[:-3] + '.ts'
+    return path + '/index.ts' if (lib / path).is_dir() else path + '.ts'
+
+def fix(match):
+    path = target(match.group(2))
+    if not (lib / path).exists():
+        sys.exit(f'unresolved import $lib/{match.group(2)}')
+    return f'{match.group(1)}#lib/{path}{match.group(3)}'
+
+for file in [*lib.rglob('*.svelte'), *lib.rglob('*.ts')]:
+    text = file.read_text()
+    new = re.sub(r"""(['"])\$lib/([^'"]+)(['"])""", fix, text)
+    if new != text:
+        file.write_text(new)
+
+before = json.load(open(sys.argv[1]))
+after = json.load(open('package.json'))
+for section in ('dependencies', 'devDependencies'):
+    for name, version in after.get(section, {}).items():
+        if name not in before.get('dependencies', {}) and name not in before.get('devDependencies', {}):
+            print(f'The CLI requested {name} ({version}). If a new component imports it, add it with an exact, reviewed version.')
+EOF
+npx prettier --write src/lib/components/ui >/dev/null
+echo "Added: $*. Review the files under apps/web/src/lib/components/ui."

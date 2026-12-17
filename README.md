@@ -60,6 +60,12 @@ Inside the development shell, run `tools/check` after installing web dependencie
 
 The [build plan](docs/build-plan.md) describes the path to real workers and external adapters. Slice 1 has a PostgreSQL-backed fixture flow; its browser exit test covers an API restart between feedback and review, retained revisions, explicit completion, stale tabs and duplicate submissions. Later slices remain targets.
 
+## Interface components
+
+The web UI uses [shadcn-svelte](https://shadcn-svelte.com) components (bits-ui and Tailwind CSS 4) copied into `apps/web/src/lib/components/ui`, where they can be edited like any other source. App-specific building blocks such as `ListRow`, `PageTabs`, `Notice` and `ServerSelect` live next to them in `src/lib/components`. Shared code is imported through the `#lib/*` subpath import with explicit file extensions, for example `#lib/components/ui/button/index.ts`. Add further components with `tools/ui-add <name>…`, which needs network access and leaves dependency pins for you to set.
+
+Colours come from tonal scales in `src/lib/theme.css`: neutral, mauve and ocean, derived from the brand colours `#DDE3E5`, `#ADA7AC`, `#47484C`, `#223865` and `#5C8FB5`, plus green, amber, violet and red for status. Steps share an OKLCH lightness across hues. Components use the semantic tokens (`bg-card`, `text-muted-foreground`, `bg-primary`, `bg-warning-subtle` and so on) rather than raw colours, and the text pairs meet WCAG AA. The interface is dark. A light token set exists under `data-theme="light"`, but no screen offers it yet and it has not been reviewed.
+
 ## Start here
 
 1. Read the [product brief](docs/product.md) for the intended experience and scope.

@@ -153,9 +153,9 @@
         </span>
       </div>
       <div class="chart">
-        <div class="row">
+        <div class="flex items-center gap-2.5">
           <b>Overview</b>
-          {#if !snapshot}<button class="push" onclick={() => (month = !month)}>
+          {#if !snapshot}<button class="ml-auto" onclick={() => (month = !month)}>
               {month ? '30 days' : '7 days'} ↔
             </button>{/if}
         </div>
@@ -215,7 +215,9 @@
       <p>{rev?.detail}</p>
       {#if issue.key === 'DAY-8'}
         {#each [['Rice', 'Lidl', '€1.89 / kg'], ['Chicken breast', 'Aldi', '€7.49 / kg'], ['Pepsi Max', 'Rewe', '€0.79 / L']] as item}
-          <div class="row">{item[0]}<span class="push">{item[1]}</span><b>{item[2]}</b></div>
+          <div class="price flex items-center gap-2.5">
+            {item[0]}<span class="ml-auto">{item[1]}</span><b>{item[2]}</b>
+          </div>
         {/each}
         <small>Sample leaflets · 14–20 December · Fictional prices</small>
       {/if}
@@ -302,7 +304,7 @@
     padding: 5cqw;
     flex: 1;
   }
-  .chart .row {
+  .chart > div:first-child {
     font-size: 3.1cqw;
     margin-bottom: 5cqw;
   }
@@ -403,7 +405,7 @@
     font-weight: 600;
     color: #272733;
   }
-  .paper .row {
+  .paper .price {
     border-top: 1px solid #d3d4d7;
     padding: 2cqw 0;
   }
@@ -432,7 +434,7 @@
   .snapshot .paper small {
     font-size: clamp(10px, 2cqw, 13px);
   }
-  .snapshot .paper .row {
+  .snapshot .paper .price {
     flex-wrap: wrap;
   }
   .snapshot .model svg {

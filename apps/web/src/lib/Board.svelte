@@ -25,6 +25,19 @@
   import Avatar from './Avatar.svelte';
   import Gallery from './Gallery.svelte';
   import Directory from './Directory.svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Input } from '#lib/components/ui/input/index.ts';
+  import { Textarea } from '#lib/components/ui/textarea/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import * as Card from '#lib/components/ui/card/index.ts';
+  import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import PageTabs from '#lib/components/PageTabs.svelte';
+  import Notice from '#lib/components/Notice.svelte';
+  import { cn } from '#lib/utils.ts';
+  import { page, pageTitle } from './styles.ts';
 
   let { ui }: { ui: Workspace } = $props();
   let query = $state(''),
@@ -105,10 +118,25 @@
 
   const children = (i: Issue) => issues.filter((c) => c.parent === i.key);
   const roots = $derived(issues.filter((i) => !i.parent && (matches(i) || children(i).some(matches))));
-  const colors = ['#8292a7', '#b3c6de', '#e9bb78', '#fd91a1', '#b5a4ff', '#6cd3b3', '#748294'];
+  // One tone per stage, in `stages` order, all at the same lightness step of the palette.
+  const colors = [
+    'var(--color-neutral-400)',
+    'var(--color-ocean-300)',
+    'var(--color-amber-400)',
+    'var(--color-violet-400)',
+    'var(--color-red-400)',
+    'var(--color-green-400)',
+    'var(--color-neutral-500)',
+  ];
+  const progressBar =
+    'h-1 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary';
   let dragging = $state<Issue>();
   let over = $state<Stage>();
   let before = $state<string>();
+  const dot =
+    'inline-grid size-2.25 flex-none place-items-center rounded-full border-2 border-(--tone) bg-[color-mix(in_oklab,var(--tone)_12%,transparent)]';
+  const insert =
+    'relative before:absolute before:inset-x-1 before:-top-1.75 before:z-[1] before:h-0.75 before:rounded-sm before:bg-primary before:shadow-[0_0_10px_var(--color-ocean-500)]';
   const duration = $derived(prefersReducedMotion.current ? 0 : 170);
 
   function start(e: DragEvent, i: Issue) {
@@ -169,7 +197,9 @@
 </script>
 
 {#snippet state(i: Issue)}
-  <span class="row indicator"><i style:--tone={colors[stages.indexOf(i.state)]}></i>{i.state}</span>
+  <span class="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+    <i class={dot} style:--tone={colors[stages.indexOf(i.state)]}></i>{i.state}
+  </span>
 {/snippet}
 {#snippet card(i: Issue)}
   {@const kids = children(i)}
@@ -177,19 +207,32 @@
   {@const open = (filtering && !matches(i) && visible.length > 0) || !!expanded[i.key]}
   {@const peers = roots.filter((c) => c.state === i.state)}
   {@const frozen = ui.archived(i.key)}
-  <article class:dragging={dragging === i}>
+  <article
+    class={cn(
+      'group/card relative mb-3 overflow-hidden rounded-xl border bg-card transition-[border-color,opacity,box-shadow] duration-200 hover:border-neutral-600 motion-safe:animate-in motion-safe:fade-in-50 motion-safe:slide-in-from-bottom-1',
+      dragging === i && 'border-dashed opacity-40',
+    )}
+  >
     {#if locked(i)}
       <span
-        class="grip lock"
+        class="absolute top-3 left-1.5 grid h-7 w-6 cursor-help place-items-center rounded-md text-warning [--icon:13px]"
         title={(i.agent || 'Worker') + ' is working · Stop the run to move this issue'}
       >
         <LockKeyhole />
       </span>
     {:else}
-      <span class="grip handle"><GripVertical /></span>
-      <label class="moves" title="Move issue">
+      <span
+        class="pointer-events-none absolute top-3 left-1.5 grid h-7 w-6 place-items-center rounded-md text-muted-foreground [--icon:15px]"
+      >
+        <GripVertical />
+      </span>
+      <label
+        class="absolute top-3 right-11 grid h-7 w-7 place-items-center rounded-md opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:bg-muted focus-within:text-primary focus-within:opacity-100 hover:bg-muted hover:text-primary [--icon:16px] pointer-coarse:opacity-100"
+        title="Move issue"
+      >
         <Ellipsis />
         <select
+          class="absolute inset-0 cursor-pointer opacity-0"
           aria-label={'Move ' + i.key}
           title={frozen ? 'Restore the project to move its issues' : undefined}
           disabled={ui.busy || frozen}
@@ -206,43 +249,48 @@
       </label>
     {/if}
     <button
-      class="issue"
+      class="issue grid w-full cursor-pointer gap-2.5 px-4 py-3.5 text-left [--icon:14px] data-[drag=true]:cursor-grab data-[drag=true]:active:cursor-grabbing"
       aria-describedby={locked(i) ? 'run-lock' : undefined}
       draggable={!locked(i) && !ui.busy && !frozen}
+      data-drag={!locked(i) && !ui.busy && !frozen}
       ondragstart={(e) => start(e, i)}
       ondragend={finish}
       onclick={() => ui.review(i.key)}
     >
-      <span class="row">
-        <small class="identifier">{i.key}</small>{#if ui.pending.some((d) => d.key === i.key)}<Inbox
-            size={13}
-          />{/if}<span class="push">
+      <span class="flex items-center gap-2">
+        <small class="ml-4 text-xs text-muted-foreground">
+          {i.key}
+        </small>{#if ui.pending.some((d) => d.key === i.key)}<Inbox
+            class="size-3.5 text-primary"
+          />{/if}<span class="ml-auto">
           <Avatar name={i.agent} />
         </span>
       </span>
-      <strong>{i.title}</strong>
+      <strong class="leading-normal font-medium [overflow-wrap:anywhere]">{i.title}</strong>
       {#if i.activeRun}
-        <span class="run-meta">
-          <span class="row">
+        <span class="grid gap-1.5">
+          <span class="flex items-center text-xs text-muted-foreground">
             <small>{i.run?.message || 'Running fixture…'}</small>
-            <small class="push">{i.run?.progress ?? 0}%</small>
+            <small class="ml-auto">{i.run?.progress ?? 0}%</small>
           </span>
-          <progress value={i.run?.progress ?? 0} max="100"></progress>
+          <progress class={progressBar} value={i.run?.progress ?? 0} max="100"></progress>
         </span>
       {/if}
-      <span class="row meta">
+      <span class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
         <ChartNoAxesColumn
-          class={i.priority === 'High' || i.priority === 'Urgent' ? 'high' : ''}
+          class={i.priority === 'High' || i.priority === 'Urgent' ? 'text-warning' : ''}
         />{i.priority}
-        {#if i.artifact}<span class="row push"><PanelsTopLeft />v{i.revisions.length}</span>{/if}
+        {#if i.artifact}<span class="ml-auto flex items-center gap-1.5">
+            <PanelsTopLeft />v{i.revisions.length}
+          </span>{/if}
       </span>
       {#if ui.openPrerequisites(i).length}
-        <small class="reason">Waiting on {ui.openPrerequisites(i).length}</small>
+        <small class="text-xs text-red-300">Waiting on {ui.openPrerequisites(i).length}</small>
       {/if}
     </button>
     {#if kids.length}
       <button
-        class="sub row"
+        class="flex w-full cursor-pointer items-center gap-1.5 border-t px-3.5 py-2.5 text-left text-xs text-muted-foreground [--icon:14px] hover:text-foreground disabled:cursor-default"
         disabled={filtering && !matches(i)}
         aria-expanded={open}
         onclick={() => (expanded[i.key] = !open)}
@@ -255,16 +303,23 @@
       {#if open}
         <div transition:slide={{ duration }}>
           {#each visible as child}
-            <button class="child" onclick={() => ui.review(child.key)}>
-              <span class="row">
-                <small>{child.key}</small><span class="push"><Avatar name={child.agent} /></span>
+            <button
+              class="child grid w-full cursor-pointer gap-2.5 border-t bg-neutral-950/60 px-3.5 py-2.5 text-left text-[13px] [--icon:14px] hover:bg-muted/40"
+              onclick={() => ui.review(child.key)}
+            >
+              <span class="flex items-center gap-2">
+                <small class="text-xs text-muted-foreground">{child.key}</small><span class="ml-auto">
+                  <Avatar name={child.agent} />
+                </span>
               </span>
               {child.title}
-              <span class="row">
-                {@render state(child)}{#if ui.pending.some((d) => d.key === child.key)}<Inbox />{/if}
+              <span class="flex items-center gap-2">
+                {@render state(child)}{#if ui.pending.some((d) => d.key === child.key)}<Inbox
+                    class="text-primary"
+                  />{/if}
               </span>
               {#if child.blockedReason}
-                <small class="reason">{child.blockedReason}</small>
+                <small class="text-xs text-red-300">{child.blockedReason}</small>
               {/if}
             </button>
           {/each}
@@ -273,14 +328,17 @@
     {/if}
   </article>
 {/snippet}
-<section class="page">
-  <div class="row wrap">
-    {#if all}<h1>My issues</h1>{:else}
-      <div class="chooser row">
-        <span class="project-dot"></span>
-        <h1>{project.name}</h1>
-        <ChevronDown />
+<section class={page}>
+  <div class="mb-2 flex flex-wrap items-center gap-2.5">
+    {#if all}<h1 class={pageTitle}>My issues</h1>{:else}
+      <div
+        class="relative flex items-center gap-3 rounded-lg px-1 focus-within:outline-2 focus-within:outline-ring"
+      >
+        <span class="size-3.5 rotate-45 rounded-[4px] bg-primary"></span>
+        <h1 class={pageTitle}>{project.name}</h1>
+        <ChevronDown class="text-muted-foreground" />
         <select
+          class="absolute inset-0 cursor-pointer opacity-0"
           aria-label="Switch project"
           value={project.key}
           onchange={(e) => {
@@ -296,76 +354,98 @@
         </select>
       </div>
     {/if}
-    <button
-      class="primary push"
+    <Button
+      size="lg"
+      class="ml-auto"
       disabled={ui.busy || archived || !ui.activeProjects.length}
       onclick={create}
     >
       <Plus />New issue
-    </button>
+    </Button>
   </div>
   {#if archived}
-    <div class="panel row wrap archived" role="note">
-      <span class="grow">
+    <Card.Root class="my-3 flex-row flex-wrap items-center gap-3 px-4 py-3" role="note">
+      <span class="min-w-0 flex-1 text-muted-foreground">
         This project is archived. Its issues, revisions and history are kept; restore it to make changes.
       </span>
-      <button class="secondary" disabled={ui.busy} onclick={() => void ui.restoreProject(project)}>
+      <Button variant="outline" disabled={ui.busy} onclick={() => void ui.restoreProject(project)}>
         Restore project
-      </button>
-    </div>
+      </Button>
+    </Card.Root>
   {/if}
   {#if !all}
-    <div class="tabs">
-      {#each ['Board', 'List', 'Epics', 'Artifacts', 'Activity', 'Knowledge', 'Settings'] as t}<button
-          class:active={t === tab}
-          onclick={() => {
-            clear();
-            ui.go('Project', project.key, t);
-          }}
-        >
-          {t}
-        </button>{/each}
-    </div>
+    <PageTabs
+      items={['Board', 'List', 'Epics', 'Artifacts', 'Activity', 'Knowledge', 'Settings']}
+      active={tab}
+      onselect={(t) => {
+        clear();
+        ui.go('Project', project.key, t);
+      }}
+    />
   {/if}
   {#if tab === 'Board' || tab === 'List'}
-    <div class="toolbar">
-      <input type="search" placeholder="Search issues…" aria-label="Search issues" bind:value={query} />
-      <button class="secondary" aria-expanded={filters} onclick={() => (filters = !filters)}>
+    <div class="relative z-[1] my-5 flex flex-wrap items-center gap-2.5">
+      <Input
+        type="search"
+        class="h-8 max-w-65 min-w-35 flex-1"
+        placeholder="Search issues…"
+        aria-label="Search issues"
+        bind:value={query}
+      />
+      <Button variant="outline" aria-expanded={filters} onclick={() => (filters = !filters)}>
         <SlidersHorizontal />Filters
-      </button>
+      </Button>
       {#if filters}
-        <select aria-label="Assignee" bind:value={agent}>
-          <option value="">All assignees</option>{#each ui.data.agents as a}<option>
+        <NativeSelect aria-label="Assignee" class="max-w-[47%] sm:max-w-none" bind:value={agent}>
+          <NativeSelectOption value="">
+            All assignees
+          </NativeSelectOption>{#each ui.data.agents as a}<NativeSelectOption>
               {a.name}
-            </option>{/each}
-        </select>
-        <select aria-label="Priority" bind:value={priority}>
-          <option value="">All priorities</option>{#each priorities as p}<option>{p}</option>{/each}
-        </select>
-        <select aria-label="Status" bind:value={status}>
-          <option value="">All statuses</option>{#each stages as s}<option>{s}</option>{/each}
-        </select>
-        <select aria-label="Epic" bind:value={epic}>
-          <option value="">All epics</option>{#each epicChoices as e (e.id)}<option value={e.id}>
+            </NativeSelectOption>{/each}
+        </NativeSelect>
+        <NativeSelect aria-label="Priority" class="max-w-[47%] sm:max-w-none" bind:value={priority}>
+          <NativeSelectOption value="">
+            All priorities
+          </NativeSelectOption>{#each priorities as p}<NativeSelectOption>{p}</NativeSelectOption>{/each}
+        </NativeSelect>
+        <NativeSelect aria-label="Status" class="max-w-[47%] sm:max-w-none" bind:value={status}>
+          <NativeSelectOption value="">
+            All statuses
+          </NativeSelectOption>{#each stages as s}<NativeSelectOption>{s}</NativeSelectOption>{/each}
+        </NativeSelect>
+        <NativeSelect aria-label="Epic" class="max-w-[47%] sm:max-w-none" bind:value={epic}>
+          <NativeSelectOption value="">
+            All epics
+          </NativeSelectOption>{#each epicChoices as e (e.id)}<NativeSelectOption value={e.id}>
               {e.title}
-            </option>{/each}
-        </select>
+            </NativeSelectOption>{/each}
+        </NativeSelect>
       {/if}
-      {#if filtering}<button class="link" onclick={clear}>Clear</button>{/if}
+      {#if filtering}<Button variant="link" onclick={clear}>Clear</Button>{/if}
     </div>
     {#if tab === 'Board'}
       <span hidden id="run-lock">Stop the active run before moving this issue.</span>
-      <div class="board" class:moving={!!dragging}>
+      <div
+        class={cn(
+          '-mt-6 flex gap-4 overflow-x-auto px-0.5 pt-10 pb-4.5 select-none',
+          !dragging && 'max-[899px]:snap-x max-[899px]:snap-proximity',
+        )}
+      >
         {#each stages as s, index}
           {@const group = roots.filter((i) => i.state === s)}
           {#if group.length || (!filtering && s !== 'Blocked' && s !== 'Cancelled')}
             {@const option = dragging ? ui.moveOption(dragging, s) : undefined}
             {@const target = over === s}
+            {@const invalid = target && !!option?.error}
             <section
-              class="column"
+              class={cn(
+                'relative min-h-[min(390px,52vh)] max-w-82 min-w-46 flex-1 snap-start rounded-xl transition-[background,box-shadow] duration-150',
+                target &&
+                  (invalid
+                    ? 'bg-red-400/5 shadow-[0_0_0_4px_color-mix(in_oklab,var(--color-red-400)_6%,transparent)]'
+                    : 'bg-primary/5 shadow-[0_0_0_4px_color-mix(in_oklab,var(--primary)_6%,transparent)]'),
+              )}
               aria-label={s}
-              class:target
-              class:invalid={target && !!option?.error}
               ondragover={(e) => hover(e, s)}
               ondrop={(e) => drop(e, s)}
               ondragleave={(e) => {
@@ -373,42 +453,62 @@
               }}
             >
               {#if dragging && option}
-                <small class="hint" class:visible={target || !!option.action}>
+                <small
+                  class={cn(
+                    'pointer-events-none absolute inset-x-0 bottom-full text-xs leading-snug opacity-0',
+                    (target || !!option.action) && 'opacity-100',
+                    invalid ? 'text-red-300' : target ? 'text-primary' : 'text-muted-foreground',
+                  )}
+                >
                   {option.action || option.error}
                 </small>
               {/if}
-              <div class="row column-title">
-                <i style:--tone={colors[index]} class:done={s === 'Done'}>
+              <div class="mx-1 mt-2 mb-4 flex items-center gap-2.5 text-[13px] font-semibold">
+                <i
+                  class={cn(
+                    dot,
+                    'size-3.25',
+                    s === 'Done' && 'bg-(--tone) text-green-950 [--icon:10px]',
+                  )}
+                  style:--tone={colors[index]}
+                >
                   {#if s === 'Done'}<Check />{/if}
-                </i>{s}<small>{group.length}</small>
+                </i>{s}<small class="text-xs font-normal text-muted-foreground">{group.length}</small>
               </div>
               {#each group as i (i.key)}
                 <div
                   animate:flip={{ duration }}
                   data-card={i.key}
-                  class:insert={target && before === i.key && !!option?.action}
+                  class={cn(target && before === i.key && !!option?.action && insert)}
                 >
                   {@render card(i)}
                 </div>
-              {:else}<div class="vacant">No issues</div>{/each}
-              <div class:insert={target && !before && !!option?.action}></div>
+              {:else}<div
+                  class="rounded-xl border border-dashed px-3.5 py-2.5 text-center text-xs text-muted-foreground"
+                >
+                  No issues
+                </div>{/each}
+              <div class={cn(target && !before && !!option?.action && insert)}></div>
             </section>
           {/if}
         {/each}
       </div>
-      {#if !roots.length}<p>No matching issues.</p>{/if}
+      {#if !roots.length}<p class="text-muted-foreground">No matching issues.</p>{/if}
     {:else}
       {#each issues.filter(matches) as i}
-        <button class="line" onclick={() => ui.review(i.key)}>
-          <small>{i.key}</small>{#if i.parent}<GitBranch />{/if}<b class="grow">
+        <ListRow onclick={() => ui.review(i.key)}>
+          <small>{i.key}</small>{#if i.parent}<GitBranch class="text-muted-foreground" />{/if}<b
+            class="min-w-0 flex-1 font-medium"
+          >
             {i.title}
           </b>{@render state(i)}<Avatar name={i.agent} />
-        </button>
-      {:else}<p>No matching issues.</p>{/each}
+        </ListRow>
+      {:else}<p class="my-3 text-muted-foreground">No matching issues.</p>{/each}
     {/if}
   {:else if tab === 'Epics'}
-    <button
-      class="secondary"
+    <Button
+      variant="outline"
+      class="mb-2"
       disabled={ui.busy || archived}
       onclick={() => {
         ui.item = '';
@@ -416,24 +516,25 @@
       }}
     >
       <Plus />New epic
-    </button>
+    </Button>
     {#each project.epics as e (e.id)}
       {@const group = issues.filter((i) => i.epicId === e.id && !i.parent)}
-      <div class="row epic">
-        <button
-          class="line grow"
+      <div class="flex items-center gap-1.5">
+        <ListRow
+          class="flex-1"
           onclick={() => {
             ui.go('Project', project.key, 'Board');
             epic = e.id;
             filters = true;
           }}
         >
-          {e.title}<small class="push">
+          {e.title}<small class="ml-auto">
             {group.filter((i) => i.state === 'Done').length}/{group.length} complete
-          </small><ChevronRight />
-        </button>
-        <button
-          class="icon"
+          </small><ChevronRight class="text-muted-foreground" />
+        </ListRow>
+        <Button
+          variant="ghost"
+          size="icon"
           aria-label={'Rename ' + e.title}
           title="Rename epic"
           disabled={ui.busy || archived}
@@ -443,379 +544,111 @@
           }}
         >
           <Pencil />
-        </button>
-        <button
-          class="icon"
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
           aria-label={'Delete ' + e.title}
           title={group.length ? 'Move its issues out before deleting' : 'Delete empty epic'}
           disabled={ui.busy || archived}
           onclick={() => void ui.deleteEpic(e)}
         >
           <Trash2 />
-        </button>
+        </Button>
       </div>
-    {:else}<p>No epics yet.</p>{/each}
+    {:else}<p class="my-3 text-muted-foreground">No epics yet.</p>{/each}
   {:else if tab === 'Activity'}
-    {#each issues as i}{#each i.events as event}<button class="line" onclick={() => ui.review(i.key)}>
+    {#each issues as i}{#each i.events as event}<ListRow onclick={() => ui.review(i.key)}>
           <small>{i.key}</small>{event}
-        </button>{/each}{/each}
+        </ListRow>{/each}{/each}
   {:else if tab === 'Artifacts'}<Gallery {ui} project={project.key} />
   {:else if tab === 'Knowledge'}{#key project.key}<Directory {ui} scoped />{/key}
   {:else}
-    <form
-      class="stack panel"
-      onsubmit={(e) => {
-        e.preventDefault();
-        void saveDetails();
-      }}
-    >
-      <h2>Project details</h2>
-      <label>
-        Project name<input required disabled={ui.busy || archived} bind:value={projectName} />
-      </label>
-      <label>
-        Project description<textarea disabled={ui.busy || archived} bind:value={projectAbout}></textarea>
-      </label>
-      <small>Key {project.key} · used in issue identifiers and cannot be changed.</small>
-      {#if detailsNote}<p class="note">{detailsNote}</p>{/if}
-      <div class="row wrap">
-        <button
-          class="primary"
-          disabled={ui.busy ||
-            archived ||
-            !projectName.trim() ||
-            (projectName.trim() === project.name && projectAbout === project.about)}
-        >
-          Save project
-        </button>
-        {#if archived}
-          <button
-            type="button"
-            class="secondary push"
-            disabled={ui.busy}
-            onclick={() => void ui.restoreProject(project)}
+    <Card.Root class="mt-3 max-w-190 gap-4 px-5">
+      <form
+        class="flex flex-col gap-4"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void saveDetails();
+        }}
+      >
+        <h2 class="text-[19px]">Project details</h2>
+        <div class="grid gap-2">
+          <Label for="project-name">Project name</Label>
+          <Input id="project-name" required disabled={ui.busy || archived} bind:value={projectName} />
+        </div>
+        <div class="grid gap-2">
+          <Label for="project-about">Project description</Label>
+          <Textarea id="project-about" disabled={ui.busy || archived} bind:value={projectAbout} />
+        </div>
+        <small class="text-xs text-muted-foreground">
+          Key {project.key} · used in issue identifiers and cannot be changed.
+        </small>
+        {#if detailsNote}<Notice>{detailsNote}</Notice>{/if}
+        <div class="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="submit"
+            disabled={ui.busy ||
+              archived ||
+              !projectName.trim() ||
+              (projectName.trim() === project.name && projectAbout === project.about)}
           >
-            Restore project
-          </button>
-        {:else}
-          <button
-            type="button"
-            class="secondary push"
-            disabled={ui.busy}
-            onclick={() => void ui.archiveProject(project)}
-          >
-            Archive project
-          </button>
-        {/if}
-      </div>
-      <small>
-        Archiving hides the project from navigation and blocks new work. Issues, revisions, conversations
-        and decisions are kept, and it can be restored.
-      </small>
-    </form>
-    <div class="stack panel">
-      <h2>Project permissions</h2>
+            Save project
+          </Button>
+          {#if archived}
+            <Button
+              variant="outline"
+              class="ml-auto"
+              disabled={ui.busy}
+              onclick={() => void ui.restoreProject(project)}
+            >
+              Restore project
+            </Button>
+          {:else}
+            <Button
+              variant="outline"
+              class="ml-auto"
+              disabled={ui.busy}
+              onclick={() => void ui.archiveProject(project)}
+            >
+              Archive project
+            </Button>
+          {/if}
+        </div>
+        <small class="text-xs text-muted-foreground">
+          Archiving hides the project from navigation and blocks new work. Issues, revisions,
+          conversations and decisions are kept, and it can be restored.
+        </small>
+      </form>
+    </Card.Root>
+    <Card.Root class="mt-3 max-w-190 gap-4 px-5">
+      <h2 class="text-[19px]">Project permissions</h2>
       {#if ui.isHttp}
         <!-- No server endpoint stores these policies yet; never present local toggles as saved. -->
-        <p>
+        <p class="text-muted-foreground">
           Issue intake, mention requests and delivery workflow are not available from the local API yet.
           Delivery stays manual: accepting a revision never triggers delivery.
         </p>
       {:else}
-        <p>These controls only change the local simulation.</p>
-        <label class="row">
-          <input type="checkbox" bind:checked={project.intake} />Import issues assigned to the agent
-          account
-        </label>
-        <label class="row">
-          <input type="checkbox" bind:checked={project.mentions} />Allow authorized mentions to request
-          intake
-        </label>
-        <label>
-          Delivery workflow<select bind:value={project.delivery}>
-            <option>Manual review</option><option>Open PR after checks</option><option>
-              Approve merge separately
-            </option>
-          </select>
-        </label>
-        <small>Accepting a revision never triggers delivery.</small>
+        <p class="text-muted-foreground">These controls only change the local simulation.</p>
+        <Label class="font-normal">
+          <Checkbox bind:checked={project.intake} />Import issues assigned to the agent account
+        </Label>
+        <Label class="font-normal">
+          <Checkbox bind:checked={project.mentions} />Allow authorized mentions to request intake
+        </Label>
+        <div class="grid gap-2">
+          <Label for="delivery">Delivery workflow</Label>
+          <NativeSelect id="delivery" class="w-full" bind:value={project.delivery}>
+            <NativeSelectOption>Manual review</NativeSelectOption><NativeSelectOption>
+              Open PR after checks
+            </NativeSelectOption><NativeSelectOption>Approve merge separately</NativeSelectOption>
+          </NativeSelect>
+        </div>
+        <small class="text-xs text-muted-foreground">
+          Accepting a revision never triggers delivery.
+        </small>
       {/if}
-    </div>
+    </Card.Root>
   {/if}
 </section>
-
-<style>
-  .chooser {
-    position: relative;
-  }
-  .archived {
-    margin: 12px 0;
-    gap: 12px;
-  }
-  .epic {
-    gap: 6px;
-  }
-  .chooser select {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-  }
-  .chooser:focus-within {
-    outline: 2px solid var(--blue);
-  }
-  .chooser .project-dot {
-    width: 15px;
-    height: 15px;
-    transform: rotate(45deg);
-    border-radius: 4px;
-  }
-  .board {
-    display: flex;
-    gap: 15px;
-    overflow-x: auto;
-    padding: 0 2px 18px;
-    user-select: none;
-    padding-top: 40px;
-    margin-top: -24px;
-  }
-  .toolbar {
-    position: relative;
-    z-index: 1;
-  }
-  @media (max-width: 899px) {
-    .board:not(.moving) {
-      scroll-snap-type: x proximity;
-    }
-  }
-  .column {
-    position: relative;
-    border-radius: 12px;
-    min-height: min(390px, 52vh);
-    transition:
-      background 0.16s,
-      box-shadow 0.16s;
-  }
-  .column.target {
-    --drop: var(--blue);
-    background: color-mix(in srgb, var(--drop) 6%, transparent);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--drop) 6%, transparent);
-  }
-  .column.invalid {
-    --drop: #f2a6ac;
-  }
-  .hint {
-    position: absolute;
-    inset: auto 0 100%;
-    font-size: 12px;
-    line-height: 1.35;
-    opacity: 0;
-    color: var(--drop, var(--muted));
-    pointer-events: none;
-  }
-  .hint.visible {
-    opacity: 1;
-  }
-  .insert {
-    position: relative;
-  }
-  .insert::before {
-    content: '';
-    position: absolute;
-    inset: -7px 4px auto;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--blue);
-    box-shadow: 0 0 10px #67bfff7a;
-    z-index: 1;
-  }
-  article {
-    position: relative;
-    transition:
-      border-color 0.18s,
-      opacity 0.18s,
-      box-shadow 0.18s;
-  }
-  article.dragging {
-    opacity: 0.42;
-    border-style: dashed;
-  }
-  .issue[draggable='true'] {
-    cursor: grab;
-  }
-  .issue[draggable='true']:active {
-    cursor: grabbing;
-  }
-  .grip {
-    position: absolute;
-    left: 5px;
-    top: 11px;
-    width: 25px;
-    height: 29px;
-    display: grid;
-    place-items: center;
-    --icon: 15px;
-    color: #798aa1;
-    border-radius: 6px;
-  }
-  .grip.lock {
-    cursor: help;
-    --icon: 13px;
-    color: var(--gold);
-  }
-  .handle {
-    pointer-events: none;
-  }
-  .moves {
-    position: absolute;
-    top: 11px;
-    right: 43px;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 29px;
-    --icon: 16px;
-    border-radius: 6px;
-    opacity: 0;
-    transition: opacity 0.15s;
-  }
-  article:hover .moves,
-  .moves:focus-within {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    .moves {
-      opacity: 1;
-    }
-  }
-  .moves:hover,
-  .moves:focus-within {
-    color: var(--blue);
-    background: #253446;
-  }
-  .moves select {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-  }
-  .identifier {
-    margin-left: 17px;
-  }
-  .run-meta {
-    display: grid;
-    gap: 5px;
-  }
-  .run-meta progress {
-    width: 100%;
-    height: 5px;
-    accent-color: var(--blue);
-  }
-  .reason {
-    color: #f4b6be;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    article {
-      animation: land 0.2s ease-out;
-    }
-    @keyframes land {
-      from {
-        opacity: 0.5;
-        translate: 0 5px;
-      }
-    }
-  }
-  .column {
-    min-width: 186px;
-    max-width: 330px;
-    flex: 1;
-    scroll-snap-align: start;
-  }
-  .column-title {
-    font-size: 13px;
-    font-weight: 550;
-    margin: 8px 4px 16px;
-  }
-  i {
-    border-radius: 50%;
-    display: inline-grid;
-    place-items: center;
-    width: 13px;
-    height: 13px;
-    border: 2px solid var(--tone);
-    background: color-mix(in srgb, var(--tone) 12%, transparent);
-    flex: none;
-  }
-  .done {
-    background: var(--tone);
-    color: #08261f;
-    --icon: 10px;
-  }
-  .indicator {
-    color: var(--muted);
-    gap: 6px;
-    font-size: 12px;
-  }
-  .indicator i {
-    width: 9px;
-    height: 9px;
-  }
-  article {
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--surface);
-    margin-bottom: 11px;
-    overflow: hidden;
-  }
-  article:hover {
-    border-color: #3c5066;
-  }
-  article button {
-    width: 100%;
-    text-align: left;
-    border-radius: 0;
-    --icon: 14px;
-  }
-  .issue,
-  .child {
-    display: grid;
-    grid-template-columns: 100%;
-    padding: 13px 15px;
-    gap: 10px;
-  }
-  strong {
-    font-weight: 500;
-    line-height: 1.55;
-    overflow-wrap: anywhere;
-  }
-  .meta,
-  .sub {
-    color: var(--muted);
-    font-size: 12px;
-    gap: 6px;
-  }
-  .meta {
-    margin-top: 5px;
-  }
-  .meta :global(.high) {
-    color: var(--gold);
-  }
-  .sub:disabled {
-    opacity: 1;
-  }
-  .sub,
-  .child,
-  .vacant {
-    border-top: 1px solid var(--line);
-    padding: 11px 14px;
-  }
-  .child {
-    background: #0d131c;
-    font-size: 13px;
-  }
-  .vacant {
-    text-align: center;
-    border: 1px dashed var(--line);
-    border-radius: 12px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-</style>

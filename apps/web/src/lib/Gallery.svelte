@@ -2,6 +2,11 @@
   import type { Workspace } from './workspace.svelte';
   import { ArrowUpRight } from '@lucide/svelte';
   import Evidence from './Evidence.svelte';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+  import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
+  import { pageTitle } from './styles.ts';
   import Avatar from './Avatar.svelte';
 
   let { ui, project = '' }: { ui: Workspace; project?: string } = $props();
@@ -34,37 +39,49 @@
           ),
       ),
   );
+  const select = 'min-w-26 flex-[1_1_43%] sm:flex-1';
 </script>
 
-<div class="stream">
-  {#if !project}<h1>Artifacts</h1>{/if}
-  <div class="toolbar">
-    {#if !project}<select aria-label="Project" bind:value={filter}>
-        <option value="">All projects</option>{#each ui.data.projects as p}<option value={p.key}>
+<div class="mx-auto max-w-176">
+  {#if !project}<h1 class={pageTitle + ' mb-6'}>Artifacts</h1>{/if}
+  <div class="my-5 flex flex-wrap items-center gap-2">
+    {#if !project}<NativeSelect class={select} aria-label="Project" bind:value={filter}>
+        <NativeSelectOption value="">
+          All projects
+        </NativeSelectOption>{#each ui.data.projects as p}<NativeSelectOption value={p.key}>
             {p.name}
-          </option>{/each}
-      </select>{/if}
-    <select aria-label="Producer" bind:value={agent}>
-      <option value="">All agents</option>{#each producers as a}<option>{a}</option>{/each}
-    </select>
-    <select aria-label="Type" bind:value={type}>
-      <option value="">All types</option>{#each ['App', 'Report', 'Note', 'Model'] as t}<option>
+          </NativeSelectOption>{/each}
+      </NativeSelect>{/if}
+    <NativeSelect class={select} aria-label="Producer" bind:value={agent}>
+      <NativeSelectOption value="">
+        All agents
+      </NativeSelectOption>{#each producers as a}<NativeSelectOption>{a}</NativeSelectOption>{/each}
+    </NativeSelect>
+    <NativeSelect class={select} aria-label="Type" bind:value={type}>
+      <NativeSelectOption value="">
+        All types
+      </NativeSelectOption>{#each ['App', 'Report', 'Note', 'Model'] as t}<NativeSelectOption>
           {t}
-        </option>{/each}
-    </select>
-    <select aria-label="Verdict" bind:value={status}>
-      <option value="">
+        </NativeSelectOption>{/each}
+    </NativeSelect>
+    <NativeSelect class={select} aria-label="Verdict" bind:value={status}>
+      <NativeSelectOption value="">
         All states
-      </option>{#each ['Accepted', 'Pending', 'Changes requested', 'Rejected', 'Feedback'] as v}<option>
+      </NativeSelectOption>{#each ['Accepted', 'Pending', 'Changes requested', 'Rejected', 'Feedback'] as v}<NativeSelectOption>
           {v}
-        </option>{/each}
-    </select>
-    <label class="row push"><input type="checkbox" bind:checked={history} />Show all revisions</label>
+        </NativeSelectOption>{/each}
+    </NativeSelect>
+    <Label class="text-xs font-normal sm:ml-auto">
+      <Checkbox bind:checked={history} />Show all revisions
+    </Label>
   </div>
-  <div class="feed">
+  <div class="flex flex-col gap-5 sm:gap-7.5">
     {#each results as { i, index, rev } (i.key + '-' + (rev.id ?? index))}
-      <article>
+      <article
+        class="min-w-0 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
+      >
         <button
+          class="group/artifact block w-full cursor-pointer overflow-hidden rounded-2xl border bg-card text-left transition-colors hover:border-ocean-700 hover:bg-neutral-900/80"
           onclick={() => ui.review(i.key, index)}
           aria-label={i.artifact +
             ' · v' +
@@ -74,143 +91,47 @@
             ' · ' +
             i.key}
         >
-          <div class="byline row">
-            <Avatar name={rev.author} />
-            <div class="grow">
-              <b>{rev.author}</b>
-              <small>{ui.projectFor(i.key).name} · {i.key}</small>
+          <div class="flex items-center gap-3 p-3.5 sm:px-5 sm:py-4">
+            <Avatar name={rev.author} size="lg" />
+            <div class="min-w-0 flex-1">
+              <b class="font-semibold">{rev.author}</b>
+              <small class="mt-0.5 block text-xs text-muted-foreground">
+                {ui.projectFor(i.key).name} · {i.key}
+              </small>
             </div>
-            <span
-              class={'chip ' +
-                (rev.verdict === 'Accepted'
-                  ? 'green'
-                  : rev.verdict === 'Pending'
-                    ? 'violet'
-                    : rev.verdict === 'Feedback'
-                      ? 'blue'
-                      : 'gold')}
+            <Badge
+              variant={rev.verdict === 'Accepted'
+                ? 'success'
+                : rev.verdict === 'Pending'
+                  ? 'violet'
+                  : rev.verdict === 'Feedback'
+                    ? 'info'
+                    : 'warning'}
             >
               {rev.verdict}
-            </span>
+            </Badge>
           </div>
           <Evidence issue={i} {index} snapshot />
-          <div class="row caption">
-            <div class="grow">
-              <h2>{i.artifact}</h2>
-              <small>{i.type} · v{rev.number ?? index + 1} of {i.revisions.length}</small>
+          <div class="flex items-center gap-3 p-3.5 sm:px-5 sm:py-4">
+            <div class="min-w-0 flex-1">
+              <h2 class="text-[15px] [overflow-wrap:anywhere] sm:text-[17px]">{i.artifact}</h2>
+              <small class="mt-0.5 block text-xs text-muted-foreground">
+                {i.type} · v{rev.number ?? index + 1} of {i.revisions.length}
+              </small>
             </div>
-            <span class="open">
+            <span class="inline-flex items-center gap-1 text-[13px] font-medium text-link">
               {(rev.verdict === 'Pending' || rev.verdict === 'Feedback') &&
               index === i.revisions.length - 1
                 ? 'Review'
-                : 'Open'}<ArrowUpRight />
+                : 'Open'}<ArrowUpRight
+                class="transition-transform group-hover/artifact:translate-x-0.5 group-hover/artifact:-translate-y-0.5"
+              />
             </span>
           </div>
         </button>
       </article>
     {:else}
-      <p>No matching artifacts.</p>
+      <p class="text-muted-foreground">No matching artifacts.</p>
     {/each}
   </div>
 </div>
-
-<style>
-  .stream {
-    max-width: 704px;
-    margin: 0 auto;
-  }
-  .toolbar {
-    gap: 8px;
-  }
-  .toolbar select {
-    flex: 1;
-    min-width: 105px;
-    max-width: 100%;
-  }
-  .toolbar label {
-    font-size: 12px;
-    gap: 4px;
-  }
-  .feed {
-    display: flex;
-    flex-direction: column;
-    gap: 30px;
-  }
-  article {
-    min-width: 0;
-  }
-  article button {
-    display: block;
-    width: 100%;
-    text-align: left;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 17px;
-    overflow: hidden;
-  }
-  article button:hover {
-    border-color: #526c88;
-    background: #121b26;
-  }
-  .byline,
-  .caption {
-    padding: 16px 20px;
-    gap: 12px;
-  }
-  .byline :global(.avatar) {
-    width: 34px;
-    height: 34px;
-    font-size: 15px;
-  }
-  small {
-    display: block;
-    margin-top: 3px;
-  }
-  .open {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--blue);
-  }
-  .caption h2 {
-    font-size: 17px;
-    overflow-wrap: anywhere;
-  }
-  @media (max-width: 580px) {
-    .toolbar select {
-      flex: 1 1 43%;
-    }
-    .byline,
-    .caption {
-      padding: 13px;
-    }
-    .toolbar label {
-      margin-left: 0;
-    }
-    .caption h2 {
-      font-size: 15px;
-    }
-    .feed {
-      gap: 20px;
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .open :global(svg) {
-      transition: translate 0.18s;
-    }
-    button:hover .open :global(svg) {
-      translate: 2px -2px;
-    }
-    article {
-      animation: appear 0.24s ease-out;
-    }
-    @keyframes appear {
-      from {
-        opacity: 0;
-        translate: 0 10px;
-      }
-    }
-  }
-</style>

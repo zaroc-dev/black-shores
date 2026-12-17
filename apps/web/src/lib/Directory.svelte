@@ -19,6 +19,26 @@
   import Avatar from './Avatar.svelte';
   import { storageKey, type Workspace } from './workspace.svelte';
   import { revision } from './fixtures';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Input } from '#lib/components/ui/input/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Textarea } from '#lib/components/ui/textarea/index.ts';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
+  import * as Card from '#lib/components/ui/card/index.ts';
+  import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import PageTabs from '#lib/components/PageTabs.svelte';
+  import { cn } from '#lib/utils.ts';
+  import { page, pageTitle } from './styles.ts';
+
+  const field = 'grid min-w-0 flex-1 gap-2 text-[13px] text-neutral-300';
+  const hint = 'text-xs text-muted-foreground';
+  const muted = 'my-2.5 leading-relaxed text-muted-foreground';
+  const panel = 'mt-3 max-w-190 gap-4 px-5';
+  const h2 = 'text-[19px]';
+  const h3 = 'text-[15px]';
+  const grid = 'grid grid-cols-[repeat(auto-fill,minmax(min(295px,100%),1fr))] gap-4.5';
 
   let { ui, scoped = false }: { ui: Workspace; scoped?: boolean } = $props();
   const view = $derived(scoped ? 'Knowledge' : ui.view);
@@ -156,20 +176,22 @@
   }
 </script>
 
-<section class:page={!scoped}>
+<section class={cn(!scoped && page)}>
   {#if !scoped}
-    <div class="row wrap">
-      <h1>{view}</h1>
-      {#if view === 'Projects'}<button
-          class="primary push"
+    <div class="mb-6 flex flex-wrap items-center gap-2.5">
+      <h1 class={pageTitle}>{view}</h1>
+      {#if view === 'Projects'}<Button
+          size="lg"
+          class="ml-auto"
           disabled={ui.busy || ui.unloaded}
           onclick={() => (ui.drawer = 'New project')}
         >
           <Plus />New project
-        </button>
+        </Button>
       {:else if !ui.isHttp && ['Knowledge', 'Agents', 'Automations'].includes(view)}
-        <button
-          class="primary push"
+        <Button
+          size="lg"
+          class="ml-auto"
           onclick={() => {
             creating = !creating;
             index = -1;
@@ -180,282 +202,303 @@
             : view === 'Agents'
               ? 'Define profile'
               : 'New automation'}
-        </button>
+        </Button>
       {/if}
     </div>
-  {:else if !ui.isHttp}<button
-      class="secondary"
+  {:else if !ui.isHttp}<Button
+      variant="outline"
       onclick={() => {
         creating = !creating;
         index = -1;
       }}
     >
       <Plus />New note
-    </button>{/if}
+    </Button>{/if}
   {#if creating}
-    <form
-      class="panel stack"
-      onsubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-    >
-      <label>Name<input required bind:value={name} /></label>
-      {#if view === 'Agents'}
-        <label>Role<input required bind:value={role} /></label>
-        <div class="row">
-          <label class="grow">Runtime / model<input required bind:value={model} /></label><label
-            class="grow"
+    <Card.Root class={panel}>
+      <form
+        class="flex flex-col gap-4"
+        onsubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <Label class={field}>Name<Input required bind:value={name} /></Label>
+        {#if view === 'Agents'}
+          <Label class={field}>Role<Input required bind:value={role} /></Label>
+          <div class="flex flex-wrap gap-3">
+            <Label class={field}>Runtime / model<Input required bind:value={model} /></Label><Label
+              class={field}
+            >
+              Environment<Input required bind:value={env} />
+            </Label>
+          </div>
+          <small class={hint}>
+            Only the active coordinator can create an identity. This request simulates delegation to
+            Shorekeeper.
+          </small>
+          {#if !data.online}<p class={muted}>
+              Shorekeeper is offline.
+            </p>{:else if data.agents.some((a) => a.name === name)}<p class={muted}>
+              Choose a distinct agent name.
+            </p>{/if}
+        {:else if !scoped}<Label class={field}>
+            Project<NativeSelect class="w-full" bind:value={project}>
+              {#each data.projects as p}<NativeSelectOption value={p.key}>
+                  {p.name}
+                </NativeSelectOption>{/each}
+            </NativeSelect>
+          </Label>{/if}
+        <Label class={field}>
+          {view === 'Knowledge' ? 'Markdown' : 'Prompt'}<Textarea required bind:value={prompt} />
+        </Label>
+        {#if view === 'Automations'}<Label class={field}>
+            Trigger<NativeSelect class="w-full" bind:value={trigger}>
+              <NativeSelectOption>Manual</NativeSelectOption><NativeSelectOption>
+                Sunday · 18:00 Europe/Berlin
+              </NativeSelectOption><NativeSelectOption>CI failure</NativeSelectOption>
+            </NativeSelect>
+          </Label>{/if}
+        <div class="flex items-center gap-2.5">
+          <Button variant="outline" onclick={() => (creating = false)}>Cancel</Button><Button
+            type="submit"
+            class="ml-auto"
+            disabled={!name.trim() ||
+              !prompt.trim() ||
+              (view === 'Agents' && (!data.online || data.agents.some((a) => a.name === name)))}
           >
-            Environment<input required bind:value={env} />
-          </label>
+            {view === 'Agents' ? 'Ask Shorekeeper to create' : 'Save'}
+          </Button>
         </div>
-        <small>
-          Only the active coordinator can create an identity. This request simulates delegation to
-          Shorekeeper.
-        </small>
-        {#if !data.online}<p>
-            Shorekeeper is offline.
-          </p>{:else if data.agents.some((a) => a.name === name)}<p>
-            Choose a distinct agent name.
-          </p>{/if}
-      {:else if !scoped}<label>
-          Project<select bind:value={project}>
-            {#each data.projects as p}<option value={p.key}>{p.name}</option>{/each}
-          </select>
-        </label>{/if}
-      <label>
-        {view === 'Knowledge' ? 'Markdown' : 'Prompt'}<textarea required bind:value={prompt}></textarea>
-      </label>
-      {#if view === 'Automations'}<label>
-          Trigger<select bind:value={trigger}>
-            <option>Manual</option><option>Sunday · 18:00 Europe/Berlin</option><option>
-              CI failure
-            </option>
-          </select>
-        </label>{/if}
-      <div class="row">
-        <button type="button" class="secondary" onclick={() => (creating = false)}>Cancel</button><button
-          class="primary push"
-          disabled={!name.trim() ||
-            !prompt.trim() ||
-            (view === 'Agents' && (!data.online || data.agents.some((a) => a.name === name)))}
-        >
-          {view === 'Agents' ? 'Ask Shorekeeper to create' : 'Save'}
-        </button>
-      </div>
-    </form>
+      </form>
+    </Card.Root>
   {:else if view === 'Projects'}
     {@const archivedProjects = data.projects.filter((p) => p.archivedAt)}
     {#if !ui.unloaded && !data.projects.some((p) => !p.archivedAt)}
-      <p>No projects yet. Create one to plan issues and epics; no agent or coordinator is needed.</p>
+      <p class={muted}>
+        No projects yet. Create one to plan issues and epics; no agent or coordinator is needed.
+      </p>
     {/if}
-    <div class="grid">
+    <div class={grid}>
       {#each data.projects.filter((p) => !p.archivedAt) as p (p.key)}
-        <div class="panel stack">
-          <div class="row">
-            <span class="mark blue"><Layers /></span>
-            <h2>{p.name}</h2>
+        <Card.Root class="gap-3 px-5">
+          <div class="flex items-center gap-2.5">
+            <span class="grid size-9 flex-none place-items-center rounded-lg bg-info-subtle text-info">
+              <Layers />
+            </span>
+            <h2 class={h2}>{p.name}</h2>
             {#if !ui.isHttp}
               <!-- Pins are demo-local preferences, not persisted server state. -->
-              <button
-                class="icon push"
+              <Button
+                variant="ghost"
+                size="icon"
+                class="ml-auto"
                 aria-label={(p.pinned ? 'Unpin ' : 'Pin ') + p.name}
                 onclick={() => (p.pinned = !p.pinned)}
               >
                 {#if p.pinned}<Pin />{:else}<PinOff />{/if}
-              </button>
+              </Button>
             {/if}
           </div>
-          <p class="grow">{p.about || p.key}</p>
-          <div class="row">
-            <small>
+          <p class="flex-1 leading-relaxed text-muted-foreground">{p.about || p.key}</p>
+          <div class="flex items-center">
+            <small class={hint}>
               {data.issues.filter((i) => i.key.startsWith(p.key + '-') && i.state !== 'Done').length} open
               issues
-            </small><button class="link push" onclick={() => ui.go('Project', p.key)}>
+            </small><Button variant="link" class="ml-auto" onclick={() => ui.go('Project', p.key)}>
               Open board<ChevronRight />
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card.Root>
       {/each}
     </div>
     {#if archivedProjects.length}
-      <section class="stack" aria-label="Archived projects">
-        <h2>Archived</h2>
+      <section class="mt-8 flex flex-col gap-2" aria-label="Archived projects">
+        <h2 class={h2}>Archived</h2>
         {#each archivedProjects as p (p.key)}
-          <div class="line">
-            <Layers /><span class="grow">{p.name}<small> · {p.key}</small></span>
-            <button class="link" onclick={() => ui.go('Project', p.key)}>View</button>
-            <button
-              class="secondary"
+          <ListRow>
+            <Layers class="text-muted-foreground" /><span class="min-w-0 flex-1">
+              {p.name}<small> · {p.key}</small>
+            </span>
+            <Button variant="link" onclick={() => ui.go('Project', p.key)}>View</Button>
+            <Button
+              variant="outline"
               aria-label={'Restore ' + p.name}
               disabled={ui.busy}
               onclick={() => void ui.restoreProject(p)}
             >
               Restore
-            </button>
-          </div>
+            </Button>
+          </ListRow>
         {/each}
       </section>
     {/if}
   {:else if view === 'Agents'}
     {#if !agent}
-      <div class="grid">
+      <div class={grid}>
         {#each data.agents as a, n}
           <button
-            class="panel stack agent"
+            class="flex cursor-pointer flex-col gap-6 rounded-xl border bg-card p-5 text-left text-card-foreground transition-colors hover:border-ocean-700"
             onclick={() => {
               index = n;
               tab = 'Activity';
             }}
           >
-            <div class="row">
-              <Avatar name={a.name} /><span>
-                <h2>{a.name}</h2>
-                <small>{a.role}</small>
-              </span><ChevronRight class="push" />
-            </div>
-            <div class="row">
-              <small>{a.model}</small><small class="push">
+            <span class="flex items-center gap-3">
+              <Avatar name={a.name} size="lg" /><span class="grid gap-0.5">
+                <h2 class={h2}>{a.name}</h2>
+                <small class={hint}>{a.role}</small>
+              </span><ChevronRight class="ml-auto text-muted-foreground" />
+            </span>
+            <span class="flex items-center">
+              <small class={hint}>{a.model}</small><small class={cn(hint, 'ml-auto')}>
                 {data.issues.filter((i) => i.agent === a.name && i.state !== 'Done').length} open
               </small>
-            </div>
+            </span>
           </button>
         {/each}
       </div>
     {:else}
-      <button class="link" onclick={() => (index = -1)}><ArrowLeft />All agents</button>
-      <div class="row profile">
-        <Avatar name={agent.name} />
-        <div>
-          <h2>{agent.name}</h2>
-          <small>{agent.role} · {agent.model} · {agent.env}</small>
+      <Button variant="link" class="px-0" onclick={() => (index = -1)}><ArrowLeft />All agents</Button>
+      <div class="my-4.5 flex items-center gap-3">
+        <Avatar name={agent.name} size="lg" />
+        <div class="grid gap-0.5">
+          <h2 class={h2}>{agent.name}</h2>
+          <small class={hint}>{agent.role} · {agent.model} · {agent.env}</small>
         </div>
       </div>
-      <div class="tabs">
-        {#each ['Activity', 'Experience', 'Learnings', 'Skills', 'Profile'] as t}<button
-            class:active={tab === t}
-            onclick={() => (tab = t)}
-          >
-            {t}
-          </button>{/each}
-      </div>
+      <PageTabs
+        items={['Activity', 'Experience', 'Learnings', 'Skills', 'Profile']}
+        active={tab}
+        onselect={(t) => (tab = t)}
+      />
       {#if tab === 'Activity'}
-        {#each data.issues.filter((i) => i.agent === agent.name) as i}<button
-            class="line"
+        {#each data.issues.filter((i) => i.agent === agent.name) as i}<ListRow
             onclick={() => ui.review(i.key)}
           >
-            <small>{i.key}</small>{i.title}<small class="push">{i.state}</small>
-          </button>{:else}<p>No assignments yet.</p>{/each}
+            <small>{i.key}</small>{i.title}<small class="ml-auto">{i.state}</small>
+          </ListRow>{:else}<p class={muted}>No assignments yet.</p>{/each}
       {:else if tab === 'Experience'}
-        {#each data.issues.filter((i) => i.agent === agent.name && i.state === 'Done') as i}<button
-            class="line"
+        {#each data.issues.filter((i) => i.agent === agent.name && i.state === 'Done') as i}<ListRow
             onclick={() => ui.review(i.key)}
           >
             {i.key} · {i.revisions.at(-1)?.detail || i.description}
-          </button>{:else}<p>No completed work yet.</p>{/each}
+          </ListRow>{:else}<p class={muted}>No completed work yet.</p>{/each}
       {:else if tab === 'Learnings'}
-        <div class="panel stack">
-          <h3>Personal correction</h3>
-          <small>Visible to you and {agent.name} · Owner feedback</small>
-          <label>Guidance<textarea bind:value={agent.learning}></textarea></label><label class="row">
-            <input type="checkbox" bind:checked={agent.active} />Use on relevant future runs
-          </label>
-        </div>
+        <Card.Root class={panel}>
+          <h3 class={h3}>Personal correction</h3>
+          <small class={hint}>Visible to you and {agent.name} · Owner feedback</small>
+          <Label class={field}>Guidance<Textarea bind:value={agent.learning} /></Label><Label
+            class="font-normal"
+          >
+            <Checkbox bind:checked={agent.active} />Use on relevant future runs
+          </Label>
+        </Card.Root>
       {:else if tab === 'Profile'}
-        <div class="stack panel">
-          <label>Role<input bind:value={agent.role} /></label><label>
-            Runtime / model<input bind:value={agent.model} />
-          </label><label>Environment<input bind:value={agent.env} /></label><label>
-            Instructions<textarea bind:value={agent.prompt}></textarea>
-          </label>
-        </div>
+        <Card.Root class={panel}>
+          <Label class={field}>Role<Input bind:value={agent.role} /></Label><Label class={field}>
+            Runtime / model<Input bind:value={agent.model} />
+          </Label><Label class={field}>Environment<Input bind:value={agent.env} /></Label><Label
+            class={field}
+          >
+            Instructions<Textarea bind:value={agent.prompt} />
+          </Label>
+        </Card.Root>
       {:else}{@render skills()}{/if}
     {/if}
   {:else if view === 'Skills'}{@render skills()}
   {:else if view === 'Knowledge'}
-    <div class="toolbar">
-      <input type="search" placeholder="Search Markdown and tags…" bind:value={search} />
+    <div class="my-5">
+      <Input
+        type="search"
+        class="max-w-80"
+        placeholder="Search Markdown and tags…"
+        aria-label="Search knowledge"
+        bind:value={search}
+      />
     </div>
     {#each data.notes as note, n}
       {#if (!scoped || ui.project === note.project) && (note.title + note.text)
           .toLowerCase()
           .includes(search.toLowerCase())}
-        <button class="line" aria-expanded={index === n} onclick={() => (index = index === n ? -1 : n)}>
-          <BookOpen />{note.title}<small class="push">
+        <ListRow aria-expanded={index === n} onclick={() => (index = index === n ? -1 : n)}>
+          <BookOpen class="text-muted-foreground" />{note.title}<small class="ml-auto">
             {ui.projectFor(note.project).name}
-          </small><ChevronRight />
-        </button>
-        {#if index === n}<label class="note">
-            Markdown · Saved locally<textarea rows="9" bind:value={note.text}></textarea>
-          </label>{/if}
+          </small><ChevronRight class="text-muted-foreground" />
+        </ListRow>
+        {#if index === n}<Label class={cn(field, 'my-3.5')}>
+            Markdown · Saved locally<Textarea rows={9} bind:value={note.text} />
+          </Label>{/if}
       {/if}
-    {:else}<p>No knowledge notes yet.</p>{/each}
+    {:else}<p class={muted}>No knowledge notes yet.</p>{/each}
   {:else if view === 'Automations'}
-    <p>Triggers are examples. Run now creates a local sample report.</p>
+    <p class={muted}>Triggers are examples. Run now creates a local sample report.</p>
     {#each data.routines as r, n}
-      <button class="line" aria-expanded={index === n} onclick={() => (index = index === n ? -1 : n)}>
-        <Zap /><span>
-          <strong>{r.name}</strong><small>{r.trigger} · {ui.projectFor(r.project).name}</small>
-        </span><span class={'chip push ' + (r.paused ? 'gold' : 'green')}>
+      <ListRow aria-expanded={index === n} onclick={() => (index = index === n ? -1 : n)}>
+        <Zap class="text-muted-foreground" /><span class="grid min-w-0 gap-0.5">
+          <strong class="font-medium">{r.name}</strong><small>
+            {r.trigger} · {ui.projectFor(r.project).name}
+          </small>
+        </span><Badge class="ml-auto" variant={r.paused ? 'warning' : 'success'}>
           {r.paused ? 'Paused' : 'Enabled'}
-        </span><ChevronRight />
-      </button>
+        </Badge><ChevronRight class="text-muted-foreground" />
+      </ListRow>
       {#if index === n}
-        <div class="panel stack">
-          <label>Prompt<textarea bind:value={r.prompt}></textarea></label><label>
-            Trigger<select bind:value={r.trigger}>
-              <option>Manual</option><option>Sunday · 18:00 Europe/Berlin</option><option>
-                CI failure
-              </option>
-            </select>
-          </label>
-          <div class="row">
-            <button class="secondary" onclick={() => (r.paused = !r.paused)}>
+        <Card.Root class={panel}>
+          <Label class={field}>Prompt<Textarea bind:value={r.prompt} /></Label><Label class={field}>
+            Trigger<NativeSelect class="w-full" bind:value={r.trigger}>
+              <NativeSelectOption>Manual</NativeSelectOption><NativeSelectOption>
+                Sunday · 18:00 Europe/Berlin
+              </NativeSelectOption><NativeSelectOption>CI failure</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <div class="flex items-center gap-2.5">
+            <Button variant="outline" onclick={() => (r.paused = !r.paused)}>
               <Pause />{r.paused ? 'Resume' : 'Pause'}
-            </button><button
-              class="primary push"
+            </Button><Button
+              class="ml-auto"
               disabled={r.paused || !r.prompt.trim() || ui.isHttp}
               onclick={() => void invoke(r)}
             >
               <Play />Run now
-            </button>
+            </Button>
           </div>
-          <h3>Run history</h3>
-          {#each r.history as key}<button class="line" onclick={() => ui.review(key)}>
-              {key} · {ui.findOptional(key)?.artifact || key}<ChevronRight />
-            </button>{:else}<small>No runs yet.</small>{/each}
-        </div>
+          <h3 class={h3}>Run history</h3>
+          {#each r.history as key}<ListRow onclick={() => ui.review(key)}>
+              {key} · {ui.findOptional(key)?.artifact || key}<ChevronRight class="ml-auto" />
+            </ListRow>{:else}<small class={hint}>No runs yet.</small>{/each}
+        </Card.Root>
       {/if}
-    {:else}<p>No automations configured yet.</p>{/each}
+    {:else}<p class={muted}>No automations configured yet.</p>{/each}
   {:else if view === 'Credentials'}
-    {#if !ui.isHttp}<p>Sample bindings only. No secret values are stored.</p>{/if}
-    {#each data.bindings as b}<div class="line">
-        <KeyRound /><span><strong>{b.name}</strong><small>{b.detail}</small></span><button
-          class="secondary push"
-          onclick={() => (b.active = !b.active)}
-        >
+    {#if !ui.isHttp}<p class={muted}>Sample bindings only. No secret values are stored.</p>{/if}
+    {#each data.bindings as b}<ListRow>
+        <KeyRound class="text-muted-foreground" /><span class="grid min-w-0 gap-0.5">
+          <strong class="font-medium">{b.name}</strong><small>{b.detail}</small>
+        </span><Button variant="outline" class="ml-auto" onclick={() => (b.active = !b.active)}>
           {b.active ? 'Revoke' : 'Restore'}
-        </button>
-      </div>{:else}<p>No external credentials enabled. Provider connections are disabled.</p>{/each}
+        </Button>
+      </ListRow>{:else}<p class={muted}>
+        No external credentials enabled. Provider connections are disabled.
+      </p>{/each}
   {:else if view === 'Settings'}
-    <div class="panel stack">
-      <h2>Personal workspace</h2>
-      <label class="row"><input type="checkbox" bind:checked={data.showWaves} />Home wave artwork</label>
+    <Card.Root class={panel}>
+      <h2 class={h2}>Personal workspace</h2>
+      <Label class="font-normal"><Checkbox bind:checked={data.showWaves} />Home wave artwork</Label>
       {#if !ui.isHttp}
-        <label class="row">
-          <input type="checkbox" bind:checked={data.online} />Shorekeeper available
-        </label>
+        <Label class="font-normal">
+          <Checkbox bind:checked={data.online} />Shorekeeper available
+        </Label>
       {/if}
-      <h3>{ui.isHttp ? 'Local API · ' + ui.ready : 'Local prototype · ' + ui.ready}</h3>
+      <h3 class={h3}>{ui.isHttp ? 'Local API · ' + ui.ready : 'Local prototype · ' + ui.ready}</h3>
       {#if ui.isHttp}
-        <p>
+        <p class={muted}>
           Connected to the Black Shores API backed by PostgreSQL. Agent runtimes and external
           integrations are not connected yet.
         </p>
-        <h2>Account</h2>
+        <h2 class={h2}>Account</h2>
         <form
-          class="stack"
+          class="flex flex-col gap-4"
           onsubmit={async (e) => {
             e.preventDefault();
             accountMessage = '';
@@ -468,29 +511,28 @@
             }
           }}
         >
-          <label>
-            Current password<input
+          <Label class={field}>
+            Current password<Input
               type="password"
               required
               autocomplete="current-password"
               bind:value={currentPassword}
             />
-          </label>
-          <label>
-            New password<input
+          </Label>
+          <Label class={field}>
+            New password<Input
               type="password"
               required
-              minlength="12"
+              minlength={12}
               autocomplete="new-password"
               bind:value={newPassword}
             />
-          </label>
-          {#if accountMessage}<p role="status">{accountMessage}</p>{/if}
-          <div class="row">
-            <button class="secondary" type="submit">Change password</button>
-            <button
-              class="danger"
-              type="button"
+          </Label>
+          {#if accountMessage}<p class={muted} role="status">{accountMessage}</p>{/if}
+          <div class="flex items-center gap-2.5">
+            <Button variant="outline" type="submit">Change password</Button>
+            <Button
+              variant="destructive"
               onclick={async () => {
                 try {
                   await logout();
@@ -500,18 +542,18 @@
               }}
             >
               Sign out
-            </button>
+            </Button>
           </div>
         </form>
       {:else}
-        <p>
+        <p class={muted}>
           Sample agents, decisions and project data live in this browser. Only the development API
           readiness check uses the network. Nothing is sent to a provider.
         </p>
-        {#if confirm}<p>This clears your local edits, conversations and sample reviews.</p>
-          <div class="row">
-            <button class="secondary" onclick={() => (confirm = false)}>Cancel</button><button
-              class="danger"
+        {#if confirm}<p class={muted}>This clears your local edits, conversations and sample reviews.</p>
+          <div class="flex items-center gap-2.5">
+            <Button variant="outline" onclick={() => (confirm = false)}>Cancel</Button><Button
+              variant="destructive"
               onclick={() => {
                 localStorage.removeItem(storageKey);
                 location.hash = '';
@@ -519,13 +561,15 @@
               }}
             >
               Confirm reset
-            </button>
+            </Button>
           </div>
-        {:else}<button class="danger" onclick={() => (confirm = true)}>Reset prototype</button>{/if}
+        {:else}<Button variant="destructive" class="self-start" onclick={() => (confirm = true)}>
+            Reset prototype
+          </Button>{/if}
       {/if}
-    </div>
+    </Card.Root>
   {:else if ui.isHttp}
-    <p class="panel">
+    <p class="rounded-xl border bg-card p-5 text-muted-foreground">
       {view === 'Workers'
         ? 'No workers are registered. Running agents on your own machines is not available yet.'
         : view === 'Environments'
@@ -534,22 +578,22 @@
     </p>
   {:else}
     {#each infra.filter((s) => s.view === view) as group}
-      <p>Local simulation · No external connections</p>
+      <p class={muted}>Local simulation · No external connections</p>
       {#each group.items as item, n}
-        <button class="line" aria-expanded={n === index} onclick={() => (index = n === index ? -1 : n)}>
-          <group.icon /><span class="grow"><strong>{item[0]}</strong><small>{item[2]}</small></span><span
-            class="chip blue"
-          >
+        <ListRow aria-expanded={n === index} onclick={() => (index = n === index ? -1 : n)}>
+          <group.icon class="text-muted-foreground" /><span class="grid min-w-0 flex-1 gap-0.5">
+            <strong class="font-medium">{item[0]}</strong><small>{item[2]}</small>
+          </span><Badge variant="info">
             {item[1]}
-          </span><ChevronRight />
-        </button>
-        {#if n === index}<div class="panel">
-            {item[3]}{#if item[0] === 'Desktop' && ui.pending.some((d) => d.key === 'LAB-4')}<button
-                class="link"
+          </Badge><ChevronRight class="text-muted-foreground" />
+        </ListRow>
+        {#if n === index}<div class="my-2 rounded-xl border bg-card p-5 text-muted-foreground">
+            {item[3]}{#if item[0] === 'Desktop' && ui.pending.some((d) => d.key === 'LAB-4')}<Button
+                variant="link"
                 onclick={() => ui.inbox('LAB-4')}
               >
                 Review request
-              </button>{/if}
+              </Button>{/if}
           </div>{/if}
       {/each}
     {/each}
@@ -557,54 +601,22 @@
 </section>
 {#snippet skills()}
   {#each data.skills as s}
-    <details class="panel">
-      <summary>{s.name} <small>· {s.scope} · v{s.version} · {s.status}</small></summary>
-      <p>{s.trigger}</p>
+    <details class="my-3 rounded-xl border bg-card p-5">
+      <summary class="text-foreground">
+        {s.name} <small class={hint}>· {s.scope} · v{s.version} · {s.status}</small>
+      </summary>
+      <p class={muted}>{s.trigger}</p>
       <pre>{s.text}</pre>
-      {#if s.status === 'Draft'}<button class="primary" onclick={() => ui.inbox('skill')}>
+      {#if s.status === 'Draft'}<Button class="mt-3" onclick={() => ui.inbox('skill')}>
           Review draft
-        </button>
-      {:else if s.status !== 'Dismissed'}<button
-          class="secondary"
+        </Button>
+      {:else if s.status !== 'Dismissed'}<Button
+          variant="outline"
+          class="mt-3"
           onclick={() => (s.status = s.status === 'Active' ? 'Disabled' : 'Active')}
         >
           {s.status === 'Active' ? 'Disable' : 'Enable'}
-        </button>{/if}
+        </Button>{/if}
     </details>
-  {:else}<p>No skills configured yet.</p>{/each}
+  {:else}<p class={muted}>No skills configured yet.</p>{/each}
 {/snippet}
-
-<style>
-  .agent {
-    display: flex;
-    align-items: stretch;
-    text-align: left;
-    gap: 24px;
-  }
-  .agent:hover {
-    border-color: #466581;
-  }
-  .agent :global(.avatar),
-  .profile :global(.avatar) {
-    width: 46px;
-    height: 46px;
-    font-size: 20px;
-  }
-  .profile {
-    margin: 18px 0;
-  }
-  .note {
-    margin: 14px 0;
-  }
-  details {
-    margin: 12px 0;
-  }
-  summary {
-    cursor: pointer;
-  }
-  form,
-  .panel.stack {
-    max-width: 760px;
-    margin-top: 12px;
-  }
-</style>
