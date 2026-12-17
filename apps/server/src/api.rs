@@ -129,6 +129,38 @@ pub fn router() -> Router {
             post(conversation).with_state("conversation.retry"),
         )
         .route("/api/decisions", get(decisions))
+        .route("/api/agents", get(list_agents).post(create_agent))
+        .route("/api/agents/{id}", get(get_agent))
+        .route("/api/agents/{id}/export", get(export_agent))
+        .route(
+            "/api/agents/{id}/update",
+            post(profile_command).with_state("profile.update"),
+        )
+        .route(
+            "/api/agents/{id}/promote",
+            post(profile_command).with_state("profile.promote"),
+        )
+        .route(
+            "/api/agents/{id}/disable",
+            post(profile_command).with_state("profile.disable"),
+        )
+        .route(
+            "/api/agents/{id}/enable",
+            post(profile_command).with_state("profile.enable"),
+        )
+        .route(
+            "/api/profile-definitions",
+            get(list_profile_definitions).post(create_profile_definition),
+        )
+        .route(
+            "/api/profile-definitions/{id}/update",
+            post(profile_command).with_state("profile_definition.update"),
+        )
+        .route(
+            "/api/profile-definitions/{id}/request-agent",
+            post(profile_command).with_state("agent_request.create"),
+        )
+        .route("/api/coordinator/handover", post(coordinator_handover))
         .route("/api/auth/session", get(auth::session))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/setup", post(auth::setup))
@@ -155,8 +187,12 @@ pub fn service(ready: axum::routing::MethodRouter) -> Router {
 }
 
 /// The authenticated actor; routes mounted without the guard (unit tests) act as owner.
-fn actor(actor: Option<Extension<auth::Actor>>) -> String {
-    actor.map_or_else(|| "owner".to_owned(), |Extension(a)| a.0)
+fn actor_ctx(actor: Option<Extension<auth::Actor>>) -> auth::Actor {
+    actor.map_or_else(auth::Actor::owner, |Extension(a)| a)
+}
+
+fn actor(who: Option<Extension<auth::Actor>>) -> String {
+    actor_ctx(who).id
 }
 
 async fn command(
@@ -188,6 +224,64 @@ async fn create_epic(
 ) -> Reply {
     let Json(body) = body.map_err(|_| invalid())?;
     commands::submit(&actor(who), "epic.create", &key, body)
+        .await
+        .map(Json)
+}
+
+async fn list_agents() -> Reply {
+    crate::profiles::list_agents().await.map(Json)
+}
+
+async fn get_agent(Path(id): Path<String>) -> Reply {
+    crate::profiles::get_agent(&id).await.map(Json)
+}
+
+async fn export_agent(Path(id): Path<String>) -> Reply {
+    crate::profiles::export_agent(&id).await.map(Json)
+}
+
+async fn list_profile_definitions() -> Reply {
+    crate::profiles::list_definitions().await.map(Json)
+}
+
+async fn create_profile_definition(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::profiles::submit(&actor_ctx(who), "profile_definition.create", "", body)
+        .await
+        .map(Json)
+}
+
+async fn create_agent(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::profiles::submit(&actor_ctx(who), "agent.create", "", body)
+        .await
+        .map(Json)
+}
+
+async fn coordinator_handover(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::profiles::submit(&actor_ctx(who), "coordinator.handover", "", body)
+        .await
+        .map(Json)
+}
+
+async fn profile_command(
+    State(op): State<&'static str>,
+    who: Option<Extension<auth::Actor>>,
+    Path(target): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::profiles::submit(&actor_ctx(who), op, &target, body)
         .await
         .map(Json)
 }

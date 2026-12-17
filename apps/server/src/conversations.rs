@@ -28,6 +28,10 @@ pub fn set_online(online: bool) {
     ONLINE.store(online, Ordering::Relaxed);
 }
 
+pub fn is_online() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+}
+
 pub async fn refresh_health() {
     let online = match &coordinator::settings().adapter {
         Some(adapter) => adapter.healthy().await,

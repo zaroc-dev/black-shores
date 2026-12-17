@@ -11,6 +11,9 @@ mod epics;
 #[cfg(test)]
 mod epics_tests;
 mod fake;
+mod profiles;
+#[cfg(test)]
+mod profiles_tests;
 mod projects;
 mod scopes;
 #[cfg(test)]
@@ -21,6 +24,8 @@ use axum::{http::StatusCode, routing::get};
 use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
+
+pub(crate) const LATEST_MIGRATION: i32 = 8;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -59,8 +64,8 @@ async fn ready() -> (StatusCode, &'static str) {
         connect()
             .await?
             .query_one(
-                "SELECT version FROM schema_migrations WHERE version = 7",
-                &[],
+                "SELECT version FROM schema_migrations WHERE version = $1",
+                &[&LATEST_MIGRATION],
             )
             .await?;
         Ok::<_, Box<dyn Error + Send + Sync>>(())
@@ -117,6 +122,10 @@ async fn migrate() -> Result<()> {
         (5, include_str!("../migrations/005_scopes_dependencies.sql")),
         (6, include_str!("../migrations/006_auth.sql")),
         (7, include_str!("../migrations/007_conversations.sql")),
+        (
+            8,
+            include_str!("../migrations/008_profiles_and_coordinator.sql"),
+        ),
     ] {
         if tx
             .query_opt(
@@ -244,10 +253,13 @@ async fn serve(listener: TcpListener) -> Result<()> {
             if tick.is_multiple_of(50) {
                 conversations::refresh_health().await;
             }
-            if tick.is_multiple_of(3)
-                && let Err(e) = conversations::dispatch().await
-            {
-                eprintln!("Conversation delivery pending: {e:?}");
+            if tick.is_multiple_of(3) {
+                if let Err(e) = conversations::dispatch().await {
+                    eprintln!("Conversation delivery pending: {e:?}");
+                }
+                if let Err(e) = profiles::dispatch().await {
+                    eprintln!("Agent request dispatch pending: {e:?}");
+                }
             }
             tick += 1;
         }

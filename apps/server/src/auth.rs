@@ -99,8 +99,22 @@ pub const CSRF_HEADER: &str = "x-requested-with";
 pub const CSRF_VALUE: &str = "black-shores";
 
 /// The authenticated actor of the current request.
-#[derive(Clone, Debug)]
-pub struct Actor(pub String);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actor {
+    pub id: String,
+    pub kind: String,
+    pub coordinator_generation: Option<i32>,
+}
+
+impl Actor {
+    pub fn owner() -> Self {
+        Self {
+            id: "owner".to_owned(),
+            kind: "human".to_owned(),
+            coordinator_generation: None,
+        }
+    }
+}
 
 fn error(status: StatusCode, code: &str) -> Error {
     Error(status, json!({ "error": code }))
@@ -130,6 +144,19 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
         .map(|(_, v)| v.to_owned())
 }
 
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let token = raw
+        .strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))?
+        .trim();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_owned())
+    }
+}
+
 fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
@@ -138,6 +165,24 @@ fn new_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Issue a hashed bearer token for a non-browser actor (coordinator, specialist, service).
+pub async fn issue_service_token(
+    tx: &tokio_postgres::Transaction<'_>,
+    actor_id: &str,
+    coordinator_generation: Option<i32>,
+    label: &str,
+) -> Result<String> {
+    let token = format!("bs_tok_{}", new_token());
+    let label: String = label.trim().chars().take(200).collect();
+    tx.execute(
+        "INSERT INTO service_token(workspace_id, actor_id, coordinator_generation, token_hash, label)
+         SELECT id, $1, $2, $3, $4 FROM local_workspace",
+        &[&actor_id, &coordinator_generation, &digest(&token), &label],
+    )
+    .await?;
+    Ok(token)
 }
 
 fn cookie(value: &str, max_age: i64) -> HeaderValue {
@@ -190,10 +235,26 @@ const PUBLIC: &[&str] = &[
     "/api/auth/logout",
 ];
 
-/// Resolve the owner session for every private route.
+/// Resolve the authenticated actor (bearer service token or owner cookie session) for every route.
 pub async fn guard(mut req: Request, next: Next) -> Response {
+    if let Some(token) = bearer_token(req.headers()) {
+        let mut res = async {
+            if PUBLIC.contains(&req.uri().path()) {
+                return Ok(next.run(req).await);
+            }
+            let actor = verify_bearer(&token).await?;
+            req.extensions_mut().insert(actor);
+            Ok::<_, Error>(next.run(req).await)
+        }
+        .await
+        .unwrap_or_else(IntoResponse::into_response);
+        let headers = res.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert(header::VARY, HeaderValue::from_static("Authorization"));
+        return res;
+    }
     if mode() == Mode::LocalTestStub {
-        req.extensions_mut().insert(Actor("owner".into()));
+        req.extensions_mut().insert(Actor::owner());
         return next.run(req).await;
     }
     let mut res = async {
@@ -203,10 +264,14 @@ pub async fn guard(mut req: Request, next: Next) -> Response {
         if PUBLIC.contains(&req.uri().path()) {
             return Ok(next.run(req).await);
         }
-        let actor = verify_session(req.headers())
+        let actor_id = verify_session(req.headers())
             .await?
             .ok_or_else(unauthenticated)?;
-        req.extensions_mut().insert(Actor(actor));
+        req.extensions_mut().insert(Actor {
+            id: actor_id,
+            kind: "human".to_owned(),
+            coordinator_generation: None,
+        });
         Ok::<_, Error>(next.run(req).await)
     }
     .await
@@ -215,6 +280,55 @@ pub async fn guard(mut req: Request, next: Next) -> Response {
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
     res
+}
+
+async fn verify_bearer(token: &str) -> Result<Actor> {
+    let c = connect().await.map_err(crate::api::internal)?;
+    let row = c
+        .query_opt(
+            "SELECT a.id, a.kind, a.disabled_at IS NOT NULL, st.coordinator_generation,
+                    st.revoked_at IS NOT NULL,
+                    st.expires_at IS NOT NULL AND st.expires_at <= now(),
+                    cb.actor_id, cb.generation
+             FROM service_token st
+             JOIN local_workspace w ON w.id = st.workspace_id
+             JOIN actor a ON a.workspace_id = st.workspace_id AND a.id = st.actor_id
+             LEFT JOIN coordinator_binding cb ON cb.workspace_id = st.workspace_id
+             WHERE st.token_hash = $1",
+            &[&digest(token)],
+        )
+        .await?
+        .ok_or_else(unauthenticated)?;
+    let actor_id: String = row.get(0);
+    let kind: String = row.get(1);
+    let disabled: bool = row.get(2);
+    let token_gen: Option<i32> = row.get(3);
+    let revoked: bool = row.get(4);
+    let expired: bool = row.get(5);
+    let bound_actor: Option<String> = row.get(6);
+    let bound_gen: Option<i32> = row.get(7);
+    if expired {
+        return Err(unauthenticated());
+    }
+    if let Some(gen_num) = token_gen
+        && (bound_actor.as_deref() != Some(actor_id.as_str()) || bound_gen != Some(gen_num))
+    {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            json!({ "error": "forbidden", "reason": "coordinator_replaced" }),
+        ));
+    }
+    if revoked {
+        return Err(unauthenticated());
+    }
+    if disabled {
+        return Err(forbidden());
+    }
+    Ok(Actor {
+        id: actor_id,
+        kind,
+        coordinator_generation: token_gen,
+    })
 }
 
 async fn verify_session(headers: &HeaderMap) -> Result<Option<String>> {

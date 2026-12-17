@@ -63,7 +63,8 @@
 </script>
 
 <script lang="ts">
-  import { Pencil, Link2 } from '@lucide/svelte';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import Link2 from '@lucide/svelte/icons/link-2';
   import { newIdempotencyKey } from './dataSource';
   import type { Issue } from './fixtures';
   import type { Workspace } from './workspace.svelte';

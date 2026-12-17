@@ -582,6 +582,7 @@ async function mockApi(page: Page, options: { assignTarget?: boolean } = {}) {
         artifacts: targetArtifact.revisions.length ? [artifact, targetArtifact] : [artifact],
       });
     if (path === '/api/decisions') return json({ decisions: [] });
+    if (path === '/api/agents') return json({ definitions: [], requests: [], agents: [] });
     if (path === '/api/conversations')
       return json({
         coordinator: { name: 'Shorekeeper', online: false },
@@ -1124,6 +1125,7 @@ async function planningApi(page: Page) {
       if (/^\/api\/issues\/[^/]+\/run$/.test(path)) return json({ run: null });
       if (path === '/api/artifacts') return json({ artifacts: [] });
       if (path === '/api/decisions') return json({ decisions: [] });
+      if (path === '/api/agents') return json({ definitions: [], requests: [], agents: [] });
       if (path === '/api/conversations')
         return json({
           coordinator: { name: 'Shorekeeper', online: false },

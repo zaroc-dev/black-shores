@@ -3,8 +3,10 @@ import {
   revision,
   seed,
   thread,
+  type AgentProfile,
   type Epic,
   type Issue,
+  type ProfileDefinition,
   type Project,
   type Stage,
   type Thread,
@@ -155,6 +157,7 @@ export class Workspace {
     clearTimeout(this.lastTimer);
     this.stopPolling();
     clearInterval(this.conversationTimer);
+    clearInterval(this.agentTimer);
   }
 
   async init() {
@@ -245,6 +248,7 @@ export class Workspace {
     await this.fetchActiveRuns();
     this.syncPolling();
     this.syncConversationPolling();
+    this.syncAgentsPolling();
   }
 
   private async fetchActiveRuns() {
@@ -1328,6 +1332,241 @@ export class Workspace {
       if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
       this.conversationError(err);
       if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    }
+  }
+
+  // ── PC-04: Profile definitions and agent identities ───────────────────────────
+
+  private agentTimer: ReturnType<typeof setInterval> | undefined;
+  private agentPolling = false;
+
+  private syncAgentsPolling() {
+    const hasPending = (this.data.agentRequests ?? []).some((r) => r.state === 'pending');
+    if (this.isHttp && hasPending && !this.destroyed) {
+      if (!this.agentTimer) {
+        this.agentTimer = setInterval(() => void this.pollAgents(), 1000);
+      }
+    } else if (this.agentTimer) {
+      clearInterval(this.agentTimer);
+      this.agentTimer = undefined;
+    }
+  }
+
+  private async pollAgents() {
+    if (this.agentPolling || this.destroyed || !this.source.loadAgents) return;
+    this.agentPolling = true;
+    try {
+      const snap = await this.source.loadAgents();
+      if (this.destroyed) return;
+      this.data.profileDefinitions = snap.definitions;
+      this.data.agentRequests = snap.requests;
+      this.data.agents = snap.agents;
+      this.syncAgentsPolling();
+    } catch {
+      // Transient polling failure; retry on next tick.
+    } finally {
+      this.agentPolling = false;
+    }
+  }
+
+  async reloadAgents() {
+    if (!this.source.loadAgents) return;
+    const snap = await this.source.loadAgents();
+    this.data.profileDefinitions = snap.definitions;
+    this.data.agentRequests = snap.requests;
+    this.data.agents = snap.agents;
+    this.syncAgentsPolling();
+  }
+
+  async createProfileDefinition(input: {
+    name: string;
+    origin?: 'managed' | 'declarative';
+    role: string;
+    instructions: string;
+    runtime: string;
+    model: string;
+    environment: string;
+    skillRefs: string[];
+    toolRequests: string[];
+  }): Promise<ProfileDefinition | null> {
+    if (!this.source.createProfileDefinition) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const def = await this.source.createProfileDefinition({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: 0,
+        ...input,
+      });
+      await this.reloadAgents();
+      this.toast(`Saved profile definition “${def.name}”`);
+      return def;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to save profile definition.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async updateProfileDefinition(
+    def: ProfileDefinition,
+    input: {
+      name: string;
+      role: string;
+      instructions: string;
+      runtime: string;
+      model: string;
+      environment: string;
+      skillRefs: string[];
+      toolRequests: string[];
+    },
+  ): Promise<ProfileDefinition | null> {
+    if (!this.source.updateProfileDefinition) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const updated = await this.source.updateProfileDefinition({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: def.version,
+        definitionId: def.id,
+        ...input,
+      });
+      await this.reloadAgents();
+      this.toast(`Updated profile definition “${updated.name}” (v${updated.version})`);
+      return updated;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to update profile definition.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async requestAgentFromDefinition(
+    def: ProfileDefinition,
+    name?: string,
+    temporaryIssueId?: string | null,
+  ) {
+    if (!this.source.requestAgent) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const req = await this.source.requestAgent({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: def.version,
+        definitionId: def.id,
+        name: name?.trim() || undefined,
+        temporaryIssueId: temporaryIssueId || null,
+      });
+      await this.reloadAgents();
+      this.toast(
+        this.data.online
+          ? `Requested coordinator to create “${req.requestedName}”`
+          : `Queued “${req.requestedName}” until the coordinator is online`,
+      );
+      return req;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to request agent creation.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async updateAgentProfile(
+    agent: AgentProfile,
+    input: {
+      name?: string;
+      role: string;
+      instructions: string;
+      runtime: string;
+      model: string;
+      environment: string;
+      skillRefs: string[];
+      toolRequests: string[];
+    },
+  ): Promise<AgentProfile | null> {
+    if (!this.source.updateAgentProfile || !agent.id) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const updated = await this.source.updateAgentProfile({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: agent.version ?? 1,
+        profileId: agent.id,
+        ...input,
+      });
+      await this.reloadAgents();
+      this.toast(`Saved ${updated.name} v${updated.version ?? '?'}`);
+      return updated;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to update agent profile.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async promoteAgentProfile(agent: AgentProfile, name?: string): Promise<AgentProfile | null> {
+    if (!this.source.promoteAgentProfile || !agent.id) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const promoted = await this.source.promoteAgentProfile({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: agent.version ?? 1,
+        profileId: agent.id,
+        name: name?.trim() || undefined,
+        saveDefinition: true,
+      });
+      await this.reloadAgents();
+      this.toast(`Promoted “${promoted.name}” to a named profile`);
+      return promoted;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to promote agent profile.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async toggleAgentProfile(agent: AgentProfile, disable: boolean): Promise<AgentProfile | null> {
+    if (!this.source.toggleAgentProfile || !agent.id) return null;
+    this.busy = true;
+    this.conflict = '';
+    try {
+      const updated = await this.source.toggleAgentProfile({
+        idempotencyKey: newIdempotencyKey(),
+        expectedVersion: agent.version ?? 1,
+        profileId: agent.id,
+        disable,
+      });
+      await this.reloadAgents();
+      this.toast(disable ? `Disabled “${updated.name}”` : `Enabled “${updated.name}”`);
+      return updated;
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to change agent status.';
+      if (err instanceof ConflictError) await this.reloadAgents().catch(() => {});
+      return null;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async exportAgentProfile(agent: AgentProfile): Promise<string | null> {
+    if (!this.source.exportAgentProfile || !agent.id) return null;
+    try {
+      const doc = await this.source.exportAgentProfile(agent.id);
+      return JSON.stringify(doc, null, 2);
+    } catch (err) {
+      this.conflict = err instanceof Error ? err.message : 'Unable to export agent profile.';
+      return null;
     }
   }
 }

@@ -1,18 +1,16 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import {
-    ChevronRight,
-    ChevronDown,
-    ArrowUp,
-    Paperclip,
-    Layers,
-    History,
-    CornerDownRight,
-    ArrowLeft,
-    Plus,
-    X,
-    MessagesSquare,
-  } from '@lucide/svelte';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ArrowUp from '@lucide/svelte/icons/arrow-up';
+  import Paperclip from '@lucide/svelte/icons/paperclip';
+  import Layers from '@lucide/svelte/icons/layers';
+  import History from '@lucide/svelte/icons/history';
+  import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import Plus from '@lucide/svelte/icons/plus';
+  import X from '@lucide/svelte/icons/x';
+  import MessagesSquare from '@lucide/svelte/icons/messages-square';
   import type { Workspace } from './workspace.svelte';
   import Ocean from './Ocean.svelte';
   import Butterfly from './Butterfly.svelte';

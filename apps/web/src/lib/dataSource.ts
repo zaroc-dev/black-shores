@@ -1,8 +1,10 @@
 import type {
+  AgentCreationRequest,
   AgentProfile,
   Epic,
   Issue,
   PendingDecision,
+  ProfileDefinition,
   Project,
   Revision,
   RunProgress,
@@ -29,6 +31,13 @@ export type ConflictCode =
   | 'stale_primary'
   | 'coordinator_unavailable'
   | 'not_failed'
+  | 'duplicate_definition_name'
+  | 'duplicate_agent_name'
+  | 'read_only_declarative'
+  | 'not_temporary'
+  | 'already_disabled'
+  | 'already_enabled'
+  | 'temporary_scope_mismatch'
   | 'conflict';
 
 export class DataSourceError extends Error {
@@ -258,6 +267,77 @@ export type BranchThreadCommand = {
 };
 export type RetryMessageCommand = { messageId: string; idempotencyKey: string };
 
+export type AgentsSnapshot = {
+  definitions: ProfileDefinition[];
+  requests: AgentCreationRequest[];
+  agents: AgentProfile[];
+};
+
+export type CreateProfileDefinitionCommand = {
+  idempotencyKey: string;
+  expectedVersion: 0;
+  name: string;
+  origin?: 'managed' | 'declarative';
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+};
+
+export type UpdateProfileDefinitionCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  definitionId: string;
+  name: string;
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+};
+
+export type RequestAgentCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  definitionId: string;
+  name?: string;
+  temporaryIssueId?: string | null;
+};
+
+export type UpdateAgentProfileCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  profileId: string;
+  name?: string;
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+};
+
+export type PromoteAgentProfileCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  profileId: string;
+  name?: string;
+  saveDefinition?: boolean;
+};
+
+export type ToggleAgentProfileCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  profileId: string;
+  disable: boolean;
+};
+
 export interface DataSource {
   readonly kind: 'local' | 'http';
   checkReady(): Promise<string>;
@@ -273,6 +353,14 @@ export interface DataSource {
   newPrimary?(cmd: NewPrimaryCommand): Promise<{ primaryId: string }>;
   branchThread?(cmd: BranchThreadCommand): Promise<Thread>;
   retryMessage?(cmd: RetryMessageCommand): Promise<Thread>;
+  loadAgents?(): Promise<AgentsSnapshot>;
+  createProfileDefinition?(cmd: CreateProfileDefinitionCommand): Promise<ProfileDefinition>;
+  updateProfileDefinition?(cmd: UpdateProfileDefinitionCommand): Promise<ProfileDefinition>;
+  requestAgent?(cmd: RequestAgentCommand): Promise<AgentCreationRequest>;
+  updateAgentProfile?(cmd: UpdateAgentProfileCommand): Promise<AgentProfile>;
+  promoteAgentProfile?(cmd: PromoteAgentProfileCommand): Promise<AgentProfile>;
+  toggleAgentProfile?(cmd: ToggleAgentProfileCommand): Promise<AgentProfile>;
+  exportAgentProfile?(profileId: string): Promise<Record<string, unknown>>;
   loadDecisions(): Promise<PendingDecision[]>;
   createIssue(cmd: CreateIssueCommand): Promise<Issue>;
   moveIssue(cmd: MoveIssueCommand): Promise<Issue>;

@@ -1,29 +1,27 @@
 <script lang="ts">
   import './theme.css';
   import { onMount, untrack } from 'svelte';
-  import {
-    PanelLeft,
-    Inbox,
-    House,
-    MessageCircle,
-    SquareCheck,
-    Shapes,
-    Layers,
-    Bot,
-    Blocks,
-    BookOpen,
-    Zap,
-    Server,
-    Box,
-    Cable,
-    KeyRound,
-    Settings,
-    X,
-    Menu,
-    Search,
-    Command,
-    ChevronRight,
-  } from '@lucide/svelte';
+  import PanelLeft from '@lucide/svelte/icons/panel-left';
+  import Inbox from '@lucide/svelte/icons/inbox';
+  import House from '@lucide/svelte/icons/house';
+  import MessageCircle from '@lucide/svelte/icons/message-circle';
+  import SquareCheck from '@lucide/svelte/icons/square-check';
+  import Shapes from '@lucide/svelte/icons/shapes';
+  import Layers from '@lucide/svelte/icons/layers';
+  import Bot from '@lucide/svelte/icons/bot';
+  import Blocks from '@lucide/svelte/icons/blocks';
+  import BookOpen from '@lucide/svelte/icons/book-open';
+  import Zap from '@lucide/svelte/icons/zap';
+  import Server from '@lucide/svelte/icons/server';
+  import Box from '@lucide/svelte/icons/box';
+  import Cable from '@lucide/svelte/icons/cable';
+  import KeyRound from '@lucide/svelte/icons/key-round';
+  import Settings from '@lucide/svelte/icons/settings';
+  import X from '@lucide/svelte/icons/x';
+  import Menu from '@lucide/svelte/icons/menu';
+  import Search from '@lucide/svelte/icons/search';
+  import Command from '@lucide/svelte/icons/command';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import type { DataSource } from './dataSource';
   import { Workspace, storageKey } from './workspace.svelte';
   import Home from './Home.svelte';

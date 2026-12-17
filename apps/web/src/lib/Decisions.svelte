@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronRight, MessagesSquare, Check } from '@lucide/svelte';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import MessagesSquare from '@lucide/svelte/icons/messages-square';
+  import Check from '@lucide/svelte/icons/check';
   import type { Workspace } from './workspace.svelte';
   import Mark from './Mark.svelte';
   import { Button } from '#lib/components/ui/button/index.ts';
