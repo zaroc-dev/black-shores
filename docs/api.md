@@ -1,4 +1,4 @@
-Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 6 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting `owner` from the verified session (or, in the loopback development stub, from the installation). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled owner is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
+Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 8 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting principal from the verified session cookie, authenticated `Authorization: Bearer <token>` service token (or, in the loopback development stub, the installation owner). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled actor is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
 
 ## Authentication
 
@@ -183,3 +183,27 @@ All four use the command receipt rules above: an exact retry replays, a changed 
 The server delivers queued messages one at a time per thread. The Hermes adapter calls `POST /v1/runs` with the thread's provider session as `session_id` and `Idempotency-Key: <messageId>:<generation>`, so a resubmission after a crash returns the original run instead of running twice, then polls `GET /v1/runs/{id}`.
 
 `GET /api/decisions` returns `{"decisions":[]}` without fixtures. With `BS_FIXTURES=demo` it returns the fixture decisions, and conversations start with two fixture threads.
+
+## Agent profiles and coordinator identity creation
+
+The owner authors reusable profile definitions and requests new specialist identities from the active coordinator. Only the currently bound coordinator generation (authenticated via its generation-fenced `Authorization: Bearer <token>` credential) may call `POST /api/agents` to mint a new specialist actor and profile identity. Replaced coordinators receive `403 {"error":"forbidden","reason":"coordinator_replaced"}`; owners, leads, and peer specialists receive `403 {"error":"forbidden","reason":"active_coordinator_required"}`. Raw bearer tokens are never persisted in `command_receipt` or event payloads.
+
+- `GET /api/profile-definitions` returns `{"definitions":[...]}`.
+- `GET /api/agents` returns `{"coordinator":{...},"definitions":[...],"requests":[...],"agents":[...]}`. Each agent includes its stable `actorId`, `avatar`, `origin` (`managed`, `declarative`, or `fixture`), `temporaryIssueId`, `version`, immutable `versions` array, and assignment `activity` array with pinned `profileVersion`.
+- `GET /api/agents/{id}` returns `{"agent":{...}}`.
+- `GET /api/agents/{id}/export` returns a declarative `black-shores.profile/v1` JSON document excluding secret values.
+
+| POST path | Example body | Response envelope |
+| --- | --- | --- |
+| `/api/coordinator/handover` | `{"idempotencyKey":"h1","expectedVersion":0,"name":"Shorekeeper","label":"gen-1"}` | `{"coordinator":{...},"token":"bs_tok_…"}` (owner only; increments coordinator generation and fences previous tokens) |
+| `/api/profile-definitions` | `{"idempotencyKey":"pd1","expectedVersion":0,"name":"Backend","role":"Rust engineer","instructions":"…","runtime":"codex","model":"gpt-5-codex","environment":"Web shell","skillRefs":["rust"],"toolRequests":["git"]}` | `{"definition":{...}}` |
+| `/api/profile-definitions/{id}/update` | `{"idempotencyKey":"pdu1","expectedVersion":1,"name":"Backend","role":"Senior Rust","instructions":"…","runtime":"codex","model":"gpt-5-codex","environment":"Web shell","skillRefs":["rust"],"toolRequests":["git"]}` | `{"definition":{...}}` (`409 read_only_declarative` for declarative definitions) |
+| `/api/profile-definitions/{id}/request-agent` | `{"idempotencyKey":"req1","expectedVersion":1,"name":"Mira","temporaryIssueId":null}` | `{"request":{...}}` (queues `pending` while offline; fulfilled by the active coordinator when online) |
+| `/api/agents` | `{"idempotencyKey":"ag1","expectedVersion":0,"requestId":"r1","definitionId":"pd1","name":"Mira"}` | `{"agent":{...},"deduplicated":false}` (active coordinator generation only; deduplicates fulfillment of the same `requestId`) |
+| `/api/agents/{id}/update` | `{"idempotencyKey":"au1","expectedVersion":1,"role":"Senior Rust","instructions":"…","runtime":"codex","model":"gpt-5-codex","environment":"Web shell","skillRefs":["rust"],"toolRequests":["git"]}` | `{"agent":{...}}` (appends immutable `profile_version` `v+1`; existing assignments retain their pinned version snapshot; `409 read_only_declarative` for declarative profiles) |
+| `/api/agents/{id}/promote` | `{"idempotencyKey":"ap1","expectedVersion":1,"name":"Kaito","saveDefinition":true}` | `{"agent":{...},"definition":{...}}` (converts a temporary specialist into a permanent named profile preserving `id`, `actorId`, `avatar`, and history; `409 not_temporary` if already permanent) |
+| `/api/agents/{id}/disable` | `{"idempotencyKey":"ad1","expectedVersion":2}` | `{"agent":{...}}` (`409 already_disabled`) |
+| `/api/agents/{id}/enable` | `{"idempotencyKey":"ae1","expectedVersion":3}` | `{"agent":{...}}` (`409 already_enabled`) |
+
+Manual assignment (`POST /api/issues/{id}/assign`) works with any enabled specialist profile even while no coordinator is connected, pins `profile_version_id` and a secret-free `config_snapshot` on `assignment`, and rejects temporary specialists scoped to a different issue with `409 temporary_scope_mismatch`.
+

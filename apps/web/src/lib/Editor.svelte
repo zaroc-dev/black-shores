@@ -175,7 +175,7 @@
         Assignee<NativeSelect class="w-full" disabled={ui.busy} bind:value={agent}>
           <NativeSelectOption value="">
             Unassigned
-          </NativeSelectOption>{#each ui.data.agents as a}<NativeSelectOption>
+          </NativeSelectOption>{#each ui.data.agents.filter((a) => !a.disabled && !a.temporaryIssueId) as a}<NativeSelectOption>
               {a.name}
             </NativeSelectOption>{/each}
         </NativeSelect>

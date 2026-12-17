@@ -5,6 +5,7 @@ import {
   ValidationError,
   dependencyBlockedMessage,
   dependencyCycleMessage,
+  type AgentsSnapshot,
   type ArtifactRecord,
   type AssignIssueCommand,
   type BoardSnapshot,
@@ -13,14 +14,20 @@ import {
   type ConversationsSnapshot,
   type CreateEpicCommand,
   type CreateIssueCommand,
+  type CreateProfileDefinitionCommand,
   type CreateProjectCommand,
   type DataSource,
   type DeleteEpicCommand,
   type ProjectLifecycleCommand,
+  type PromoteAgentProfileCommand,
+  type RequestAgentCommand,
   type SetDependenciesCommand,
   type SetIssueEpicCommand,
+  type ToggleAgentProfileCommand,
+  type UpdateAgentProfileCommand,
   type UpdateIssueScopeCommand,
   type UpdateEpicCommand,
+  type UpdateProfileDefinitionCommand,
   type UpdateProjectCommand,
   type MoveIssueCommand,
   type SetPriorityCommand,
@@ -32,10 +39,14 @@ import {
 } from './dataSource';
 import {
   emptyWorkspaceData,
+  type AgentAssignmentRecord,
+  type AgentCreationRequest,
   type AgentProfile,
+  type AgentProfileVersion,
   type Epic,
   type Issue,
   type PendingDecision,
+  type ProfileDefinition,
   type Project,
   type Revision,
   type RevisionFile,
@@ -73,6 +84,45 @@ type ApiEpic = {
 type ApiProfile = {
   id: string;
   name: string;
+};
+
+type ApiAgent = {
+  id: string;
+  actorId: string;
+  name: string;
+  avatar: string;
+  origin: 'managed' | 'declarative' | 'fixture';
+  definitionId: string | null;
+  temporaryIssueId: string | null;
+  createdByActorId: string | null;
+  createdByGeneration: number | null;
+  version: number;
+  currentVersionId: string | null;
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+  digest: string;
+  disabled: boolean;
+  versions: AgentProfileVersion[];
+  activity: AgentAssignmentRecord[];
+};
+
+type ApiAgentsResponse = {
+  coordinator?: {
+    bound: boolean;
+    actorId: string | null;
+    name: string;
+    generation: number;
+    configured: boolean;
+    online: boolean;
+  };
+  definitions: ProfileDefinition[];
+  requests: AgentCreationRequest[];
+  agents: ApiAgent[];
 };
 
 type ApiIssue = {
@@ -267,6 +317,20 @@ function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
       return 'No coordinator is connected to this installation, so the message was not sent. Your draft is kept.';
     case 'not_failed':
       return 'That message is no longer failed. Showing the current state.';
+    case 'duplicate_definition_name':
+      return 'Another profile definition already uses that name. Choose a distinct name.';
+    case 'duplicate_agent_name':
+      return 'Another agent identity already uses that name. Choose a distinct name.';
+    case 'read_only_declarative':
+      return 'Declarative profiles and definitions are read-only in the UI. Edit the source file or export a copy.';
+    case 'not_temporary':
+      return 'This agent is already a permanent named profile.';
+    case 'already_disabled':
+      return 'This agent is already disabled.';
+    case 'already_enabled':
+      return 'This agent is already enabled.';
+    case 'temporary_scope_mismatch':
+      return 'This temporary specialist is scoped to a different issue. Promote it to a named profile before assigning elsewhere.';
     default:
       return body.message || 'Conflict with current server state. Refreshed to the latest state.';
   }
@@ -309,6 +373,35 @@ function mapProfile(p: ApiProfile): AgentProfile {
     prompt: 'Deterministic local fixture profile. No external provider calls.',
     learning: '',
     active: true,
+  };
+}
+
+function mapApiAgent(a: ApiAgent): AgentProfile {
+  return {
+    id: a.id,
+    actorId: a.actorId,
+    name: a.name,
+    avatar: a.avatar,
+    origin: a.origin,
+    definitionId: a.definitionId,
+    temporaryIssueId: a.temporaryIssueId,
+    createdByActorId: a.createdByActorId,
+    createdByGeneration: a.createdByGeneration,
+    version: a.version,
+    currentVersionId: a.currentVersionId,
+    role: a.role,
+    runtime: a.runtime,
+    model: a.model || a.runtime || 'Default',
+    env: a.environment || 'Local workspace',
+    prompt: a.instructions,
+    skillRefs: a.skillRefs ?? [],
+    toolRequests: a.toolRequests ?? [],
+    digest: a.digest,
+    disabled: a.disabled,
+    versions: a.versions ?? [],
+    activity: a.activity ?? [],
+    learning: '',
+    active: !a.disabled,
   };
 }
 
@@ -532,6 +625,13 @@ export class HttpDataSource implements DataSource {
         'stale_primary',
         'coordinator_unavailable',
         'not_failed',
+        'duplicate_definition_name',
+        'duplicate_agent_name',
+        'read_only_declarative',
+        'not_temporary',
+        'already_disabled',
+        'already_enabled',
+        'temporary_scope_mismatch',
       ];
       const code: ConflictCode = knownCodes.includes(body.error as ConflictCode)
         ? (body.error as ConflictCode)
@@ -680,6 +780,132 @@ export class HttpDataSource implements DataSource {
     return mapThread(resp.thread);
   }
 
+  async loadAgents(): Promise<AgentsSnapshot> {
+    const resp = await this.requestJson<ApiAgentsResponse>('/api/agents');
+    return {
+      definitions: resp.definitions ?? [],
+      requests: resp.requests ?? [],
+      agents: (resp.agents ?? []).map(mapApiAgent),
+    };
+  }
+
+  async createProfileDefinition(cmd: CreateProfileDefinitionCommand): Promise<ProfileDefinition> {
+    const resp = await this.requestJson<{ definition: ProfileDefinition }>('/api/profile-definitions', {
+      method: 'POST',
+      body: JSON.stringify({
+        idempotencyKey: cmd.idempotencyKey,
+        expectedVersion: 0,
+        name: cmd.name,
+        ...(cmd.origin ? { origin: cmd.origin } : {}),
+        role: cmd.role,
+        instructions: cmd.instructions,
+        runtime: cmd.runtime,
+        model: cmd.model,
+        environment: cmd.environment,
+        skillRefs: cmd.skillRefs,
+        toolRequests: cmd.toolRequests,
+      }),
+    });
+    return resp.definition;
+  }
+
+  async updateProfileDefinition(cmd: UpdateProfileDefinitionCommand): Promise<ProfileDefinition> {
+    const resp = await this.requestJson<{ definition: ProfileDefinition }>(
+      `/api/profile-definitions/${encodeURIComponent(cmd.definitionId)}/update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          name: cmd.name,
+          role: cmd.role,
+          instructions: cmd.instructions,
+          runtime: cmd.runtime,
+          model: cmd.model,
+          environment: cmd.environment,
+          skillRefs: cmd.skillRefs,
+          toolRequests: cmd.toolRequests,
+        }),
+      },
+    );
+    return resp.definition;
+  }
+
+  async requestAgent(cmd: RequestAgentCommand): Promise<AgentCreationRequest> {
+    const resp = await this.requestJson<{ request: AgentCreationRequest }>(
+      `/api/profile-definitions/${encodeURIComponent(cmd.definitionId)}/request-agent`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          ...(cmd.name ? { name: cmd.name } : {}),
+          ...(cmd.temporaryIssueId ? { temporaryIssueId: cmd.temporaryIssueId } : {}),
+        }),
+      },
+    );
+    return resp.request;
+  }
+
+  async updateAgentProfile(cmd: UpdateAgentProfileCommand): Promise<AgentProfile> {
+    const resp = await this.requestJson<{ agent: ApiAgent }>(
+      `/api/agents/${encodeURIComponent(cmd.profileId)}/update`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          ...(cmd.name ? { name: cmd.name } : {}),
+          role: cmd.role,
+          instructions: cmd.instructions,
+          runtime: cmd.runtime,
+          model: cmd.model,
+          environment: cmd.environment,
+          skillRefs: cmd.skillRefs,
+          toolRequests: cmd.toolRequests,
+        }),
+      },
+    );
+    return mapApiAgent(resp.agent);
+  }
+
+  async promoteAgentProfile(cmd: PromoteAgentProfileCommand): Promise<AgentProfile> {
+    const resp = await this.requestJson<{ agent: ApiAgent }>(
+      `/api/agents/${encodeURIComponent(cmd.profileId)}/promote`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          ...(cmd.name ? { name: cmd.name } : {}),
+          saveDefinition: cmd.saveDefinition ?? true,
+        }),
+      },
+    );
+    return mapApiAgent(resp.agent);
+  }
+
+  async toggleAgentProfile(cmd: ToggleAgentProfileCommand): Promise<AgentProfile> {
+    const action = cmd.disable ? 'disable' : 'enable';
+    const resp = await this.requestJson<{ agent: ApiAgent }>(
+      `/api/agents/${encodeURIComponent(cmd.profileId)}/${action}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+        }),
+      },
+    );
+    return mapApiAgent(resp.agent);
+  }
+
+  async exportAgentProfile(profileId: string): Promise<Record<string, unknown>> {
+    return this.requestJson<Record<string, unknown>>(
+      `/api/agents/${encodeURIComponent(profileId)}/export`,
+    );
+  }
+
   async loadDecisions(): Promise<PendingDecision[]> {
     const resp = await this.requestJson<ApiDecisionsResponse>('/api/decisions');
     return (resp.decisions ?? []).map((d) => ({
@@ -698,12 +924,13 @@ export class HttpDataSource implements DataSource {
 
   async loadWorkspace(): Promise<WorkspaceData> {
     const data = emptyWorkspaceData();
-    const [projectsResp, artifacts, conversations, decisions] = await Promise.all([
+    const [projectsResp, artifacts, conversations, decisions, agentsSnap] = await Promise.all([
       // Archived projects stay loaded so the owner can find and restore them.
       this.requestJson<{ projects: ApiProject[] }>('/api/projects?includeArchived=true'),
       this.loadArtifacts(),
       this.loadConversations(),
       this.loadDecisions(),
+      this.loadAgents(),
     ]);
 
     const boards = await Promise.all(
@@ -711,6 +938,9 @@ export class HttpDataSource implements DataSource {
     );
 
     const profileMap = new Map<string, AgentProfile>();
+    for (const agent of agentsSnap.agents) {
+      if (agent.id) profileMap.set(agent.id, agent);
+    }
     const allIssues: Issue[] = [];
     const projects: Project[] = [];
 
@@ -735,6 +965,8 @@ export class HttpDataSource implements DataSource {
     data.threads = conversations.threads.length ? conversations.threads : data.threads;
     data.projects = projects;
     data.agents = Array.from(profileMap.values());
+    data.profileDefinitions = agentsSnap.definitions;
+    data.agentRequests = agentsSnap.requests;
     data.issues = allIssues;
     data.feed = feed;
     data.pending = decisions.map((d) => ({

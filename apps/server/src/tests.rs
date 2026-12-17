@@ -98,7 +98,7 @@ async fn concurrent_start_and_restart() -> Result<()> {
         db.query("SELECT version FROM schema_migrations", &[])
             .await?
             .len(),
-        7
+        LATEST_MIGRATION as usize
     );
     assert_eq!(
         get("projects").await["projects"].as_array().unwrap().len(),
@@ -520,7 +520,7 @@ async fn pc02a_01_migration_policy_and_project_dto() -> Result<()> {
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(versions, (1..=LATEST_MIGRATION).collect::<Vec<_>>());
 
     let web = get("projects/WEB").await;
     assert_eq!(web["key"], "WEB");

@@ -387,13 +387,13 @@ async fn apply(
             if issue["scopeId"] != scope_id {
                 return Err(conflict("stale_scope"));
             }
-            if profile_id != "fake" {
+            if profile_id.trim().is_empty() || profile_id.len() > 200 {
                 return Err(invalid());
             }
             if !matches!(status, "todo" | "backlog") {
                 return Err(conflict("invalid_transition"));
             }
-            start(tx, id, None, issue["title"].as_str().unwrap()).await?;
+            assign_profile(tx, id, &profile_id, None, issue["title"].as_str().unwrap()).await?;
             Ok("assignment.started")
         }
         Command::Reviews {
@@ -446,7 +446,7 @@ async fn apply(
                     }
                     (
                         "revision.changes_requested",
-                        Some(start(tx, id, Some(&revision_id), &feedback).await?),
+                        Some(assign_profile(tx, id, "fake", Some(&revision_id), &feedback).await?),
                     )
                 }
                 _ => return Err(invalid()),
@@ -508,9 +508,10 @@ async fn apply(
     }
 }
 
-async fn start(
+async fn assign_profile(
     tx: &Transaction<'_>,
     id: &str,
+    profile_id: &str,
     base: Option<&str>,
     instructions: &str,
 ) -> Result<String> {
@@ -518,29 +519,99 @@ async fn start(
         return Err(conflict("archived_project"));
     }
     scopes::ensure_dependencies_done(tx, id).await?;
-    eligible(tx).await?;
+
+    let prof_row = tx
+        .query_opt(
+            "SELECT p.version, p.current_version_id, p.origin, p.temporary_issue_id,
+                    a.disabled_at IS NOT NULL,
+                    jsonb_build_object(
+                        'profileId', p.id,
+                        'profileVersion', pv.number,
+                        'profileVersionId', pv.id,
+                        'role', pv.role,
+                        'runtime', pv.runtime,
+                        'model', pv.model,
+                        'environment', pv.environment,
+                        'skillRefs', pv.skill_refs,
+                        'toolRequests', pv.tool_requests,
+                        'costConstraints', pv.cost_constraints,
+                        'delegationLimits', pv.delegation_limits,
+                        'digest', encode(pv.digest, 'hex')
+                    )
+             FROM profile p
+             JOIN local_workspace w ON w.id = p.workspace_id
+             JOIN actor a ON a.workspace_id = p.workspace_id AND a.id = p.specialist_actor_id
+             JOIN profile_version pv ON pv.profile_id = p.id AND pv.id = p.current_version_id
+             WHERE p.id = $1 AND a.kind = 'specialist'
+             FOR SHARE OF a",
+            &[&profile_id],
+        )
+        .await?
+        .ok_or_else(invalid)?;
+
+    let prof_version: i32 = prof_row.get(0);
+    let prof_version_id: String = prof_row.get(1);
+    let origin: String = prof_row.get(2);
+    let temp_issue_id: Option<String> = prof_row.get(3);
+    let disabled: bool = prof_row.get(4);
+    let snapshot: Value = prof_row.get(5);
+
+    if disabled {
+        return Err(forbidden());
+    }
+    if origin == "temporary"
+        && let Some(bound_issue) = temp_issue_id
+        && bound_issue != id
+    {
+        return Err(conflict("invalid_transition"));
+    }
+
     let assignment: String = tx
         .query_one(
-            "INSERT INTO assignment(issue_id,scope_id,profile_id,profile_version,
-                                requested_by,base_revision_id,instructions)
-         SELECT i.id,i.current_scope_id,p.id,p.version,'owner',$2,$3
-         FROM issue i,profile p WHERE i.id=$1 AND p.id='fake' RETURNING id",
-            &[&id, &base, &instructions],
+            "INSERT INTO assignment(
+                 issue_id, scope_id, profile_id, profile_version, profile_version_id,
+                 config_snapshot, requested_by, base_revision_id, instructions
+             )
+             SELECT i.id, i.current_scope_id, $2, $3, $4, $5, 'owner', $6, $7
+             FROM issue i WHERE i.id = $1 RETURNING id",
+            &[
+                &id,
+                &profile_id,
+                &prof_version,
+                &prof_version_id,
+                &snapshot,
+                &base,
+                &instructions,
+            ],
         )
         .await?
         .get(0);
-    tx.execute(
-        "INSERT INTO run(issue_id,assignment_id) VALUES ($1,$2)",
-        &[&id, &assignment],
-    )
-    .await?;
-    tx.execute(
-        "UPDATE issue SET status='in_progress',assignee_profile_id='fake',position=(SELECT
-            max(position)+1
-            FROM issue)
-            WHERE id=$1",
-        &[&id],
-    )
-    .await?;
+
+    if profile_id == "fake" {
+        tx.execute(
+            "INSERT INTO run(issue_id,assignment_id) VALUES ($1,$2)",
+            &[&id, &assignment],
+        )
+        .await?;
+        tx.execute(
+            "UPDATE issue SET status='in_progress',assignee_profile_id=$2,position=(SELECT
+                max(position)+1
+                FROM issue)
+                WHERE id=$1",
+            &[&id, &profile_id],
+        )
+        .await?;
+    } else {
+        // Real specialist profiles record an authorized assignment with pinned profile
+        // version and snapshot without fabricating a fixture run (real workers land in PC-07).
+        tx.execute(
+            "UPDATE issue
+             SET status = CASE WHEN status = 'backlog' THEN 'todo' ELSE status END,
+                 assignee_profile_id = $2
+             WHERE id = $1",
+            &[&id, &profile_id],
+        )
+        .await?;
+    }
     Ok(assignment)
 }

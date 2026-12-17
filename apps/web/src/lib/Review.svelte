@@ -336,8 +336,10 @@
               disabled={i.activeRun || ['In progress', 'Done'].includes(i.state) || ui.busy || archived}
               bind:value={chosenProfileId}
             >
-              {#each ui.data.agents as a}<NativeSelectOption value={a.id ?? a.name}>
-                  {a.name}
+              {#each ui.data.agents.filter((a) => !a.disabled && (!a.temporaryIssueId || a.temporaryIssueId === i.id)) as a}<NativeSelectOption
+                  value={a.id ?? a.name}
+                >
+                  {a.name}{a.temporaryIssueId ? ' (temporary)' : ''}
                 </NativeSelectOption>{/each}
             </NativeSelect>{/snippet}
           {#snippet priority()}<ServerSelect

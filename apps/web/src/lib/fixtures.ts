@@ -109,8 +109,85 @@ export type Project = {
   version: number;
 };
 
+export type AgentProfileVersion = {
+  id: string;
+  number: number;
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+  authorId: string;
+  digest: string;
+  createdAt: string;
+};
+
+export type AgentAssignmentRecord = {
+  assignmentId: string;
+  issueId: string;
+  issueKey: string;
+  issueTitle: string;
+  issueStatus: string;
+  profileVersion: number;
+  profileVersionId: string | null;
+  requestedBy: string;
+  createdAt: string;
+};
+
+export type ProfileDefinition = {
+  id: string;
+  name: string;
+  origin: 'managed' | 'declarative';
+  role: string;
+  instructions: string;
+  runtime: string;
+  model: string;
+  environment: string;
+  skillRefs: string[];
+  toolRequests: string[];
+  version: number;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type AgentCreationRequest = {
+  id: string;
+  definitionId: string;
+  definitionVersion: number;
+  definitionName: string;
+  requestedName: string;
+  temporaryIssueId: string | null;
+  requestedBy: string;
+  state: 'pending' | 'fulfilled' | 'cancelled' | 'failed';
+  profileId: string | null;
+  fulfilledBy: string | null;
+  fulfilledGeneration: number | null;
+  error: string | null;
+  createdAt: string;
+  fulfilledAt: string | null;
+};
+
 export type AgentProfile = {
   id?: string;
+  actorId?: string;
+  avatar?: string;
+  origin?: 'managed' | 'declarative' | 'fixture';
+  definitionId?: string | null;
+  temporaryIssueId?: string | null;
+  createdByActorId?: string | null;
+  createdByGeneration?: number | null;
+  version?: number;
+  currentVersionId?: string | null;
+  runtime?: string;
+  skillRefs?: string[];
+  toolRequests?: string[];
+  digest?: string;
+  disabled?: boolean;
+  versions?: AgentProfileVersion[];
+  activity?: AgentAssignmentRecord[];
   name: string;
   role: string;
   model: string;
@@ -202,6 +279,8 @@ export type WorkspaceData = {
   coordinatorLive?: boolean;
   projects: Project[];
   agents: AgentProfile[];
+  profileDefinitions?: ProfileDefinition[];
+  agentRequests?: AgentCreationRequest[];
   issues: Issue[];
   feed: string[];
   pending: PendingDecision[];
@@ -266,6 +345,8 @@ export function emptyWorkspaceData(): WorkspaceData {
     coordinatorName: 'Shorekeeper',
     projects: [],
     agents: [],
+    profileDefinitions: [],
+    agentRequests: [],
     issues: [],
     feed: [],
     pending: [],

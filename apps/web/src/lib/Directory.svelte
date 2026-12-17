@@ -18,7 +18,7 @@
   } from '@lucide/svelte';
   import Avatar from './Avatar.svelte';
   import { storageKey, type Workspace } from './workspace.svelte';
-  import { revision } from './fixtures';
+  import { revision, type AgentProfile, type ProfileDefinition } from './fixtures';
   import { Button } from '#lib/components/ui/button/index.ts';
   import { Input } from '#lib/components/ui/input/index.ts';
   import { Label } from '#lib/components/ui/label/index.ts';
@@ -44,18 +44,43 @@
   const view = $derived(scoped ? 'Knowledge' : ui.view);
   const data = $derived(ui.data);
   let index = $state(-1),
+    selectedAgentId = $state(''),
     tab = $state('Activity'),
     search = $state(''),
     creating = $state(false),
+    editingDefId = $state(''),
     confirm = $state(false);
   let name = $state(''),
     prompt = $state(''),
     project = $state('WEB'),
     trigger = $state('Manual'),
     role = $state(''),
+    runtime = $state('codex'),
     model = $state('Codex'),
-    env = $state('Web shell');
-  const agent = $derived(data.agents[index]);
+    env = $state('Web shell'),
+    skillsCsv = $state(''),
+    toolsCsv = $state(''),
+    requestNames = $state<Record<string, string>>({}),
+    promoteName = $state(''),
+    exportedJson = $state(''),
+    profileDraft = $state<{
+      id: string;
+      name: string;
+      role: string;
+      runtime: string;
+      model: string;
+      env: string;
+      prompt: string;
+      skillsCsv: string;
+      toolsCsv: string;
+    } | null>(null);
+  const agent = $derived<AgentProfile | undefined>(
+    ui.isHttp
+      ? selectedAgentId
+        ? data.agents.find((a) => a.id === selectedAgentId)
+        : undefined
+      : data.agents[index],
+  );
   let currentPassword = $state(''),
     newPassword = $state(''),
     accountMessage = $state('');
@@ -135,7 +160,60 @@
     },
   ];
 
-  function save() {
+  function parseCsv(raw: string): string[] {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function openDefinitionForm(def?: ProfileDefinition) {
+    if (def) {
+      editingDefId = def.id;
+      name = def.name;
+      role = def.role;
+      runtime = def.runtime;
+      model = def.model;
+      env = def.environment;
+      prompt = def.instructions;
+      skillsCsv = (def.skillRefs ?? []).join(', ');
+      toolsCsv = (def.toolRequests ?? []).join(', ');
+    } else {
+      editingDefId = '';
+      name = '';
+      role = '';
+      runtime = 'codex';
+      model = 'Codex';
+      env = 'Web shell';
+      prompt = '';
+      skillsCsv = '';
+      toolsCsv = '';
+    }
+    creating = true;
+    index = -1;
+    selectedAgentId = '';
+  }
+
+  function openAgent(a: AgentProfile, n: number) {
+    index = n;
+    selectedAgentId = a.id ?? '';
+    tab = 'Activity';
+    exportedJson = '';
+    promoteName = a.name;
+    profileDraft = {
+      id: a.id ?? '',
+      name: a.name,
+      role: a.role,
+      runtime: a.runtime ?? '',
+      model: a.model,
+      env: a.env,
+      prompt: a.prompt,
+      skillsCsv: (a.skillRefs ?? []).join(', '),
+      toolsCsv: (a.toolRequests ?? []).join(', '),
+    };
+  }
+
+  async function save() {
     if (!name.trim()) return;
     const targetProject = scoped ? ui.project : project || data.projects[0]?.key || 'WEB';
     if (view === 'Knowledge') {
@@ -156,6 +234,29 @@
         paused: false,
       });
     if (view === 'Agents') {
+      if (ui.isHttp) {
+        const payload = {
+          name: name.trim(),
+          role: role.trim(),
+          instructions: prompt,
+          runtime: runtime.trim() || 'codex',
+          model: model.trim(),
+          environment: env.trim(),
+          skillRefs: parseCsv(skillsCsv),
+          toolRequests: parseCsv(toolsCsv),
+        };
+        const existing = editingDefId
+          ? (data.profileDefinitions ?? []).find((d) => d.id === editingDefId)
+          : undefined;
+        const ok = existing
+          ? await ui.updateProfileDefinition(existing, payload)
+          : await ui.createProfileDefinition(payload);
+        if (!ok) return;
+        creating = false;
+        editingDefId = '';
+        name = prompt = role = skillsCsv = toolsCsv = '';
+        return;
+      }
       if (!data.online || data.agents.some((a) => a.name === name)) return;
       data.agents.unshift({ name, role, model, env, prompt, learning: '', active: false });
     }
@@ -188,7 +289,23 @@
         >
           <Plus />New project
         </Button>
-      {:else if !ui.isHttp && ['Knowledge', 'Agents', 'Automations'].includes(view)}
+      {:else if view === 'Agents'}
+        <Button
+          size="lg"
+          class="ml-auto"
+          disabled={ui.busy || ui.unloaded}
+          onclick={() => {
+            if (creating) {
+              creating = false;
+              editingDefId = '';
+            } else {
+              openDefinitionForm();
+            }
+          }}
+        >
+          <Plus />Define profile
+        </Button>
+      {:else if !ui.isHttp && ['Knowledge', 'Automations'].includes(view)}
         <Button
           size="lg"
           class="ml-auto"
@@ -197,11 +314,7 @@
             index = -1;
           }}
         >
-          <Plus />{view === 'Knowledge'
-            ? 'New note'
-            : view === 'Agents'
-              ? 'Define profile'
-              : 'New automation'}
+          <Plus />{view === 'Knowledge' ? 'New note' : 'New automation'}
         </Button>
       {/if}
     </div>
@@ -220,28 +333,45 @@
         class="flex flex-col gap-4"
         onsubmit={(e) => {
           e.preventDefault();
-          save();
+          void save();
         }}
       >
         <Label class={field}>Name<Input required bind:value={name} /></Label>
         {#if view === 'Agents'}
           <Label class={field}>Role<Input required bind:value={role} /></Label>
           <div class="flex flex-wrap gap-3">
-            <Label class={field}>Runtime / model<Input required bind:value={model} /></Label><Label
-              class={field}
-            >
-              Environment<Input required bind:value={env} />
+            {#if ui.isHttp}
+              <Label class={field}>Runtime<Input bind:value={runtime} /></Label>
+            {/if}
+            <Label class={field}>
+              Runtime / model<Input required={!ui.isHttp} bind:value={model} />
             </Label>
+            <Label class={field}>Environment<Input required={!ui.isHttp} bind:value={env} /></Label>
           </div>
-          <small class={hint}>
-            Only the active coordinator can create an identity. This request simulates delegation to
-            Shorekeeper.
-          </small>
-          {#if !data.online}<p class={muted}>
-              Shorekeeper is offline.
-            </p>{:else if data.agents.some((a) => a.name === name)}<p class={muted}>
-              Choose a distinct agent name.
-            </p>{/if}
+          {#if ui.isHttp}
+            <div class="flex flex-wrap gap-3">
+              <Label class={field}>
+                Skills (comma-separated)<Input placeholder="review, git" bind:value={skillsCsv} />
+              </Label>
+              <Label class={field}>
+                Tools (comma-separated)<Input placeholder="git, test" bind:value={toolsCsv} />
+              </Label>
+            </div>
+            <small class={hint}>
+              Saving a profile definition does not create an agent identity. Only the active coordinator
+              creates identities from definitions; request creation after saving.
+            </small>
+          {:else}
+            <small class={hint}>
+              Only the active coordinator can create an identity. This request simulates delegation to
+              Shorekeeper.
+            </small>
+            {#if !data.online}<p class={muted}>
+                Shorekeeper is offline.
+              </p>{:else if data.agents.some((a) => a.name === name)}<p class={muted}>
+                Choose a distinct agent name.
+              </p>{/if}
+          {/if}
         {:else if !scoped}<Label class={field}>
             Project<NativeSelect class="w-full" bind:value={project}>
               {#each data.projects as p}<NativeSelectOption value={p.key}>
@@ -250,7 +380,12 @@
             </NativeSelect>
           </Label>{/if}
         <Label class={field}>
-          {view === 'Knowledge' ? 'Markdown' : 'Prompt'}<Textarea required bind:value={prompt} />
+          {view === 'Knowledge'
+            ? 'Markdown'
+            : view === 'Agents' && ui.isHttp
+              ? 'Instructions'
+              : 'Prompt'}
+          <Textarea required={!ui.isHttp || view !== 'Agents'} bind:value={prompt} />
         </Label>
         {#if view === 'Automations'}<Label class={field}>
             Trigger<NativeSelect class="w-full" bind:value={trigger}>
@@ -260,14 +395,32 @@
             </NativeSelect>
           </Label>{/if}
         <div class="flex items-center gap-2.5">
-          <Button variant="outline" onclick={() => (creating = false)}>Cancel</Button><Button
+          <Button
+            variant="outline"
+            onclick={() => {
+              creating = false;
+              editingDefId = '';
+            }}
+          >
+            Cancel
+          </Button><Button
             type="submit"
             class="ml-auto"
-            disabled={!name.trim() ||
-              !prompt.trim() ||
-              (view === 'Agents' && (!data.online || data.agents.some((a) => a.name === name)))}
+            disabled={ui.busy ||
+              !name.trim() ||
+              (!ui.isHttp && !prompt.trim()) ||
+              (view === 'Agents' && !role.trim()) ||
+              (view === 'Agents' &&
+                !ui.isHttp &&
+                (!data.online || data.agents.some((a) => a.name === name)))}
           >
-            {view === 'Agents' ? 'Ask Shorekeeper to create' : 'Save'}
+            {view === 'Agents'
+              ? ui.isHttp
+                ? editingDefId
+                  ? 'Save definition'
+                  : 'Save profile definition'
+                : 'Ask Shorekeeper to create'
+              : 'Save'}
           </Button>
         </div>
       </form>
@@ -336,17 +489,20 @@
   {:else if view === 'Agents'}
     {#if !agent}
       <div class={grid}>
-        {#each data.agents as a, n}
+        {#each data.agents as a, n (a.id ?? a.name)}
           <button
             class="flex cursor-pointer flex-col gap-6 rounded-xl border bg-card p-5 text-left text-card-foreground transition-colors hover:border-ocean-700"
-            onclick={() => {
-              index = n;
-              tab = 'Activity';
-            }}
+            onclick={() => openAgent(a, n)}
           >
             <span class="flex items-center gap-3">
               <Avatar name={a.name} size="lg" /><span class="grid gap-0.5">
-                <h2 class={h2}>{a.name}</h2>
+                <span class="flex flex-wrap items-center gap-1.5">
+                  <h2 class={h2}>{a.name}</h2>
+                  {#if ui.isHttp && a.version}<Badge variant="outline">v{a.version}</Badge>{/if}
+                  {#if a.temporaryIssueId}<Badge variant="warning">Temporary</Badge>{/if}
+                  {#if a.disabled}<Badge variant="destructive">Disabled</Badge>{/if}
+                  {#if a.origin === 'declarative'}<Badge variant="info">Declarative</Badge>{/if}
+                </span>
                 <small class={hint}>{a.role}</small>
               </span><ChevronRight class="ml-auto text-muted-foreground" />
             </span>
@@ -358,26 +514,213 @@
           </button>
         {/each}
       </div>
+
+      {#if ui.isHttp}
+        {@const definitions = data.profileDefinitions ?? []}
+        {@const requests = data.agentRequests ?? []}
+        <section class="mt-8 flex flex-col gap-3" aria-label="Profile definitions">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class={h2}>Profile definitions</h2>
+            <small class={hint}>
+              Only the active coordinator ({data.coordinatorName}) can turn a definition into a new agent
+              identity.
+            </small>
+          </div>
+          {#each definitions as def (def.id)}
+            <Card.Root class="gap-3 px-5">
+              <div class="flex flex-wrap items-center gap-2">
+                <strong class="font-medium text-foreground">{def.name}</strong>
+                <Badge variant="outline">v{def.version}</Badge>
+                {#if def.origin === 'declarative'}
+                  <Badge variant="info">Declarative · Read-only</Badge>
+                {/if}
+                <small class={hint}>
+                  {def.role} · {def.runtime || 'default'} / {def.model || 'default'} · {def.environment ||
+                    'local'}
+                </small>
+              </div>
+              {#if def.instructions}
+                <p class="text-sm text-muted-foreground">{def.instructions}</p>
+              {/if}
+              <div class="flex flex-wrap items-center gap-2">
+                <Input
+                  class="max-w-60"
+                  placeholder={'Agent name (default: ' + def.name + ')'}
+                  aria-label={'Requested agent name for ' + def.name}
+                  value={requestNames[def.id] ?? ''}
+                  oninput={(e) => {
+                    requestNames = { ...requestNames, [def.id]: e.currentTarget.value };
+                  }}
+                />
+                <Button
+                  disabled={ui.busy}
+                  onclick={async () => {
+                    const req = await ui.requestAgentFromDefinition(def, requestNames[def.id]);
+                    if (req) requestNames = { ...requestNames, [def.id]: '' };
+                  }}
+                >
+                  Request agent
+                </Button>
+                {#if def.origin !== 'declarative'}
+                  <Button variant="outline" disabled={ui.busy} onclick={() => openDefinitionForm(def)}>
+                    Edit
+                  </Button>
+                {/if}
+              </div>
+            </Card.Root>
+          {:else}
+            <p class={muted}>
+              No profile definitions yet. Click Define profile to author one; request creation from the
+              coordinator when ready.
+            </p>
+          {/each}
+        </section>
+
+        {#if requests.length}
+          <section class="mt-8 flex flex-col gap-2" aria-label="Agent creation requests">
+            <h2 class={h2}>Creation requests</h2>
+            {#each requests as req (req.id)}
+              <ListRow>
+                <span class="min-w-0 flex-1">
+                  <strong class="font-medium">{req.requestedName}</strong>
+                  <small class={hint}>
+                    · from {req.definitionName} v{req.definitionVersion}
+                    {#if req.error}
+                      · {req.error}{/if}
+                  </small>
+                </span>
+                <Badge
+                  variant={req.state === 'fulfilled'
+                    ? 'success'
+                    : req.state === 'pending'
+                      ? 'warning'
+                      : 'destructive'}
+                >
+                  {req.state}
+                </Badge>
+              </ListRow>
+            {/each}
+          </section>
+        {/if}
+      {/if}
     {:else}
-      <Button variant="link" class="px-0" onclick={() => (index = -1)}><ArrowLeft />All agents</Button>
-      <div class="my-4.5 flex items-center gap-3">
+      <Button
+        variant="link"
+        class="px-0"
+        onclick={() => {
+          index = -1;
+          selectedAgentId = '';
+          exportedJson = '';
+        }}
+      >
+        <ArrowLeft />All agents
+      </Button>
+      <div class="my-4.5 flex flex-wrap items-center gap-3">
         <Avatar name={agent.name} size="lg" />
         <div class="grid gap-0.5">
-          <h2 class={h2}>{agent.name}</h2>
-          <small class={hint}>{agent.role} · {agent.model} · {agent.env}</small>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class={h2}>{agent.name}</h2>
+            {#if ui.isHttp && agent.version}<Badge variant="outline">v{agent.version}</Badge>{/if}
+            {#if agent.temporaryIssueId}<Badge variant="warning">Temporary specialist</Badge>{/if}
+            {#if agent.disabled}<Badge variant="destructive">Disabled</Badge>{/if}
+            {#if agent.origin === 'declarative'}<Badge variant="info">
+                Declarative · Read-only
+              </Badge>{/if}
+          </div>
+          <small class={hint}>
+            {agent.role} · {agent.model} · {agent.env}
+            {#if agent.actorId}
+              · actor {agent.actorId}{/if}
+          </small>
         </div>
+        {#if ui.isHttp && agent.id}
+          <div class="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={ui.busy}
+              onclick={async () => {
+                const json = await ui.exportAgentProfile(agent);
+                if (json) exportedJson = json;
+              }}
+            >
+              Export JSON
+            </Button>
+            <Button
+              variant="outline"
+              disabled={ui.busy}
+              onclick={() => void ui.toggleAgentProfile(agent, !agent.disabled)}
+            >
+              {agent.disabled ? 'Enable' : 'Disable'}
+            </Button>
+          </div>
+        {/if}
       </div>
+      {#if ui.isHttp && agent.temporaryIssueId}
+        <Card.Root class="mb-4 gap-3 px-5">
+          <div class="flex flex-wrap items-center gap-2">
+            <strong class="text-sm font-medium">Promote temporary specialist</strong>
+            <small class={hint}>
+              Keep this identity, avatar and history as a permanent named profile available across
+              issues.
+            </small>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Input class="max-w-70" aria-label="Promoted profile name" bind:value={promoteName} />
+            <Button
+              disabled={ui.busy || !promoteName.trim()}
+              onclick={() => void ui.promoteAgentProfile(agent, promoteName)}
+            >
+              Promote to named profile
+            </Button>
+          </div>
+        </Card.Root>
+      {/if}
+      {#if exportedJson}
+        <Card.Root class="mb-4 gap-2 px-5">
+          <div class="flex items-center justify-between">
+            <h3 class={h3}>Exported profile definition</h3>
+            <Button variant="ghost" size="sm" onclick={() => (exportedJson = '')}>Close</Button>
+          </div>
+          <pre class="overflow-x-auto rounded-lg bg-muted p-3 text-xs">{exportedJson}</pre>
+        </Card.Root>
+      {/if}
       <PageTabs
         items={['Activity', 'Experience', 'Learnings', 'Skills', 'Profile']}
         active={tab}
-        onselect={(t) => (tab = t)}
+        onselect={(t) => {
+          tab = t;
+          if (t === 'Profile' && ui.isHttp && (!profileDraft || profileDraft.id !== agent.id)) {
+            profileDraft = {
+              id: agent.id ?? '',
+              name: agent.name,
+              role: agent.role,
+              runtime: agent.runtime ?? '',
+              model: agent.model,
+              env: agent.env,
+              prompt: agent.prompt,
+              skillsCsv: (agent.skillRefs ?? []).join(', '),
+              toolsCsv: (agent.toolRequests ?? []).join(', '),
+            };
+          }
+        }}
       />
       {#if tab === 'Activity'}
-        {#each data.issues.filter((i) => i.agent === agent.name) as i}<ListRow
-            onclick={() => ui.review(i.key)}
-          >
-            <small>{i.key}</small>{i.title}<small class="ml-auto">{i.state}</small>
-          </ListRow>{:else}<p class={muted}>No assignments yet.</p>{/each}
+        {#if ui.isHttp && (agent.activity?.length ?? 0) > 0}
+          {#each agent.activity ?? [] as act (act.assignmentId)}
+            <ListRow onclick={() => ui.review(act.issueKey)}>
+              <small>{act.issueKey}</small>
+              <span>{act.issueTitle}</span>
+              <Badge variant="outline" class="ml-auto">v{act.profileVersion}</Badge>
+              <small>{act.issueStatus}</small>
+            </ListRow>
+          {/each}
+        {:else}
+          {#each data.issues.filter((i) => i.agent === agent.name) as i}<ListRow
+              onclick={() => ui.review(i.key)}
+            >
+              <small>{i.key}</small>{i.title}<small class="ml-auto">{i.state}</small>
+            </ListRow>{:else}<p class={muted}>No assignments yet.</p>{/each}
+        {/if}
       {:else if tab === 'Experience'}
         {#each data.issues.filter((i) => i.agent === agent.name && i.state === 'Done') as i}<ListRow
             onclick={() => ui.review(i.key)}
@@ -395,15 +738,110 @@
           </Label>
         </Card.Root>
       {:else if tab === 'Profile'}
-        <Card.Root class={panel}>
-          <Label class={field}>Role<Input bind:value={agent.role} /></Label><Label class={field}>
-            Runtime / model<Input bind:value={agent.model} />
-          </Label><Label class={field}>Environment<Input bind:value={agent.env} /></Label><Label
-            class={field}
-          >
-            Instructions<Textarea bind:value={agent.prompt} />
-          </Label>
-        </Card.Root>
+        {#if ui.isHttp && profileDraft}
+          {@const readOnly = agent.origin === 'declarative'}
+          <Card.Root class={panel}>
+            {#if readOnly}
+              <p class={muted}>
+                Declarative profiles are read-only in the UI. Export JSON to review or edit in source.
+              </p>
+            {/if}
+            <Label class={field}>
+              Name<Input disabled={readOnly || ui.busy} bind:value={profileDraft.name} />
+            </Label>
+            <Label class={field}>
+              Role<Input disabled={readOnly || ui.busy} bind:value={profileDraft.role} />
+            </Label>
+            <div class="flex flex-wrap gap-3">
+              <Label class={field}>
+                Runtime<Input disabled={readOnly || ui.busy} bind:value={profileDraft.runtime} />
+              </Label>
+              <Label class={field}>
+                Model<Input disabled={readOnly || ui.busy} bind:value={profileDraft.model} />
+              </Label>
+              <Label class={field}>
+                Environment<Input disabled={readOnly || ui.busy} bind:value={profileDraft.env} />
+              </Label>
+            </div>
+            <div class="flex flex-wrap gap-3">
+              <Label class={field}>
+                Skills (comma-separated)<Input
+                  disabled={readOnly || ui.busy}
+                  bind:value={profileDraft.skillsCsv}
+                />
+              </Label>
+              <Label class={field}>
+                Tools (comma-separated)<Input
+                  disabled={readOnly || ui.busy}
+                  bind:value={profileDraft.toolsCsv}
+                />
+              </Label>
+            </div>
+            <Label class={field}>
+              Instructions<Textarea disabled={readOnly || ui.busy} bind:value={profileDraft.prompt} />
+            </Label>
+            {#if !readOnly}
+              <div class="flex items-center">
+                <Button
+                  class="ml-auto"
+                  disabled={ui.busy || !profileDraft.role.trim()}
+                  onclick={async () => {
+                    if (!profileDraft) return;
+                    const updated = await ui.updateAgentProfile(agent, {
+                      name: profileDraft.name.trim(),
+                      role: profileDraft.role.trim(),
+                      runtime: profileDraft.runtime.trim(),
+                      model: profileDraft.model.trim(),
+                      environment: profileDraft.env.trim(),
+                      instructions: profileDraft.prompt,
+                      skillRefs: parseCsv(profileDraft.skillsCsv),
+                      toolRequests: parseCsv(profileDraft.toolsCsv),
+                    });
+                    if (updated) {
+                      profileDraft = {
+                        id: updated.id ?? '',
+                        name: updated.name,
+                        role: updated.role,
+                        runtime: updated.runtime ?? '',
+                        model: updated.model,
+                        env: updated.env,
+                        prompt: updated.prompt,
+                        skillsCsv: (updated.skillRefs ?? []).join(', '),
+                        toolsCsv: (updated.toolRequests ?? []).join(', '),
+                      };
+                    }
+                  }}
+                >
+                  Save new version
+                </Button>
+              </div>
+            {/if}
+          </Card.Root>
+          {#if (agent.versions?.length ?? 0) > 0}
+            <section class="mt-6 flex flex-col gap-2" aria-label="Profile version history">
+              <h3 class={h3}>Immutable versions</h3>
+              {#each agent.versions ?? [] as v (v.id)}
+                <ListRow>
+                  <Badge variant="outline">v{v.number}</Badge>
+                  <span class="min-w-0 flex-1">
+                    {v.role} · {v.model || v.runtime || 'default'}
+                    <small class={hint}> · {v.digest.slice(0, 12)}</small>
+                  </span>
+                </ListRow>
+              {/each}
+            </section>
+          {/if}
+        {:else}
+          <Card.Root class={panel}>
+            <Label class={field}>Role<Input bind:value={agent.role} /></Label><Label class={field}>
+              Runtime / model<Input bind:value={agent.model} />
+            </Label><Label class={field}>Environment<Input bind:value={agent.env} /></Label><Label
+              class={field}
+            >
+              Instructions<Textarea bind:value={agent.prompt} />
+            </Label>
+          </Card.Root>
+        {/if}
       {:else}{@render skills()}{/if}
     {/if}
   {:else if view === 'Skills'}{@render skills()}
