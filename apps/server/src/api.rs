@@ -207,7 +207,9 @@ pub fn router() -> Router {
         };
         app = app.route(&path, post(command).with_state(op));
     }
-    app
+    app.merge(crate::knowledge::routes())
+        .merge(crate::learnings::routes())
+        .merge(crate::skills::routes())
 }
 
 /// Every route, including readiness, behind the authentication guard.

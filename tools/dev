@@ -6,6 +6,8 @@ export BS_SOCKET="$state/socket"
 export PGDATA="$state/postgres"
 # The browser stores coordinator settings here (ADR-0023); the directory is private.
 export BS_CONFIG_DIR="${BS_CONFIG_DIR:-$state}"
+# The shared Markdown vault (K1). Files there stay authoritative and editable in any editor.
+export BS_VAULT_DIR="${BS_VAULT_DIR:-$state/vault}"
 # Local development uses the deterministic fixtures and the loopback owner stub.
 # Deployments run the binary directly with the defaults: authentication required, no fixtures.
 export BS_FIXTURES="${BS_FIXTURES-demo}"

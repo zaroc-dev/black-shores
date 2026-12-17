@@ -5,6 +5,7 @@
   import Check from '@lucide/svelte/icons/check';
   import type { Workspace } from './workspace.svelte';
   import Mark from './Mark.svelte';
+  import Clarifications from './Clarifications.svelte';
   import { Badge } from '#lib/components/ui/badge/index.ts';
   import { Button } from '#lib/components/ui/button/index.ts';
   import { Label } from '#lib/components/ui/label/index.ts';
@@ -116,6 +117,7 @@
     label={(r) => (r ? 'Resolved' : 'Pending · ' + ui.pending.length)}
     onselect={(r) => (resolved = r)}
   />
+  {#if ui.isHttp && !resolved}<Clarifications />{/if}
   {#each ui.data.pending.filter((p) => !!p.resolved === resolved) as item (item.id ?? item.key)}
     <ListRow onclick={() => (ui.decision = item.id ?? item.key)}>
       <Mark kind={item.key} /><span class="grid min-w-0 flex-1 gap-0.5">

@@ -11,4 +11,5 @@ cleanup() {
 trap cleanup EXIT
 initdb -U shores -A trust --locale=C --encoding=UTF8 >/dev/null
 pg_ctl -l "$BS_SOCKET/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET'" -w start
-cargo test --locked -- --ignored
+# Optional arguments narrow the run, for example `tools/test-db pc10_`.
+cargo test --locked -- --ignored "$@"

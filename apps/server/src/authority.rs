@@ -194,7 +194,7 @@ fn parse_idempotency_key(raw: Option<String>, fallback_prefix: &str) -> Result<S
     }
 }
 
-async fn check_receipt(
+pub(crate) async fn check_receipt(
     tx: &Transaction<'_>,
     actor_id: &str,
     operation: &str,
@@ -219,7 +219,7 @@ async fn check_receipt(
     Ok(None)
 }
 
-async fn store_receipt(
+pub(crate) async fn store_receipt(
     tx: &Transaction<'_>,
     actor_id: &str,
     operation: &str,
@@ -2305,7 +2305,7 @@ pub async fn dispatch_assignment(
 // 5. Direct Peer Messaging & Issue Access Revocation (E6)
 // ---------------------------------------------------------------------------
 
-async fn has_active_issue_access(
+pub(crate) async fn has_active_issue_access(
     tx: &Transaction<'_>,
     issue_id: &str,
     actor_id: &str,

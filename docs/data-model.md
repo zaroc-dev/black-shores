@@ -68,6 +68,8 @@ Markdown files and attachments are authoritative. PostgreSQL tracks permissions,
 
 Retain source commit and bundle digest on SkillVersion. Derive managed usage from run manifests separately from installation status. For vault reads used in a decision, retain file and digest references within the authorized run. Read access is rechecked when following references.
 
+**Implemented in PC-10 (migration 012).** Roots are a path convention under `BS_VAULT_DIR` rather than rows: `projects/<KEY>/`, `shared/` and owner-only everything else. `vault_file` keys on the normalized path, `vault_revision` stores immutable snapshots in the database, `vault_path_policy` keys on a path prefix, `vault_conflict` keeps rejected saves and `vault_proposal` holds agent edits awaiting review. `clarification` is unique per issue and key for its whole life, so a retry after the answer returns the answer; inbox display reads it directly rather than through `decision_request`. SkillDependency, SyncTarget and SkillInstall are not implemented yet.
+
 ## Experience and Learnings
 
 Use the specialist Actor for identity and the linked Profile for versioned configuration. Derive activity from assignments, runs and reviews. A new model or avatar does not fork history. Scope all source lookups by current access.
@@ -84,6 +86,8 @@ Use the specialist Actor for identity and the linked Profile for versioned confi
 Deduplicate learning capture by specialist and canonical feedback across versions, including disabled entries. The owner panel derives usage from pinned versions. Keep personal guidance and its evidence out of shared activity and search.
 
 Bind skill review to the immutable draft version, scope and base. Record reviewer and outcome in domain events. Derive the target binding from the approved version. A project-specific skill may further restrict its audience to a specialist within that project. Enforce both constraints in SkillBinding. Pin selected LearningVersion IDs in Run.input_manifest. Drafts never appear in SkillVersion lookups. See [Learnings](specs/learnings.md).
+
+**Implemented in PC-10 (migrations 013–014).** `experience_note` links to an issue rather than a run until runs carry real manifests. `learning` is unique per specialist and canonical feedback reference (`message:<id>` or `review:<id>`). `context_manifest` stands in for `Run.input_manifest`, pinning learning and skill version IDs. Skill review uses `skill_draft`, `skill_draft_version`, `skill_draft_evidence` (evidence attaches to the draft, not to each version), `skill_version` and one `skill_binding` per key with an optional project. The superseded learning state and per-specialist skill audiences are not implemented yet.
 
 ## Automations
 

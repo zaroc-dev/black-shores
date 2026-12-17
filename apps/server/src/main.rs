@@ -15,6 +15,12 @@ mod epics;
 #[cfg(test)]
 mod epics_tests;
 mod fake;
+mod knowledge;
+#[cfg(test)]
+mod knowledge_tests;
+mod learnings;
+#[cfg(test)]
+mod learnings_tests;
 mod mcp;
 mod profiles;
 #[cfg(test)]
@@ -23,6 +29,9 @@ mod projects;
 mod scopes;
 #[cfg(test)]
 mod scopes_tests;
+mod skills;
+#[cfg(test)]
+mod skills_tests;
 #[cfg(test)]
 mod tests;
 use axum::{http::StatusCode, routing::get};
@@ -30,7 +39,7 @@ use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 11;
+pub(crate) const LATEST_MIGRATION: i32 = 14;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -143,6 +152,12 @@ async fn migrate() -> Result<()> {
             11,
             include_str!("../migrations/011_coordinator_connection.sql"),
         ),
+        (12, include_str!("../migrations/012_knowledge_vault.sql")),
+        (
+            13,
+            include_str!("../migrations/013_experience_learnings.sql"),
+        ),
+        (14, include_str!("../migrations/014_skill_drafts.sql")),
     ] {
         if tx
             .query_opt(
@@ -247,6 +262,7 @@ async fn main() -> Result<()> {
         Some(_) => return Err(USAGE.into()),
     }
     let addr = parse_bind_addr(env_opt("BS_ADDR")?.as_deref())?;
+    knowledge::prepare()?;
     migrate().await?;
     connection::load().await?;
     let listener = TcpListener::bind(addr).await?;

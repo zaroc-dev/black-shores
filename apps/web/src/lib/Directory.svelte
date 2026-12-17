@@ -25,6 +25,8 @@
   import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
   import * as Card from '#lib/components/ui/card/index.ts';
   import CoordinatorConnection from './CoordinatorConnection.svelte';
+  import Knowledge from './Knowledge.svelte';
+  import Learnings from './Learnings.svelte';
   import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
   import ListRow from '#lib/components/ListRow.svelte';
   import PageTabs from '#lib/components/PageTabs.svelte';
@@ -726,6 +728,8 @@
           >
             {i.key} · {i.revisions.at(-1)?.detail || i.description}
           </ListRow>{:else}<p class={muted}>No completed work yet.</p>{/each}
+      {:else if tab === 'Learnings' && ui.isHttp && agent.actorId}
+        <Learnings actorId={agent.actorId} name={agent.name} />
       {:else if tab === 'Learnings'}
         <Card.Root class={panel}>
           <h3 class={h3}>Personal correction</h3>
@@ -844,6 +848,8 @@
       {:else}{@render skills()}{/if}
     {/if}
   {:else if view === 'Skills'}{@render skills()}
+  {:else if view === 'Knowledge' && ui.isHttp}
+    <Knowledge projectKey={scoped ? ui.project : undefined} />
   {:else if view === 'Knowledge'}
     <div class="my-5">
       <Input

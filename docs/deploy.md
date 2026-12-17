@@ -13,6 +13,7 @@ A deployment runs the API binary directly with its defaults: authentication requ
 | `BS_COOKIE_SECURE` | unset | Set to `1` behind HTTPS so the session cookie is `Secure` and `__Host-` prefixed. |
 | `BS_TRUSTED_ORIGINS` | unset | Comma-separated exact origins (`https://host`) accepted in addition to the request `Host`. Needed only if the proxy rewrites `Host`. |
 | `BS_CONFIG_DIR` | unset | Private directory (mode 700) where the server keeps settings entered in the browser, such as the coordinator key. Without it the coordinator cannot be connected from the browser. |
+| `BS_VAULT_DIR` | unset | Absolute path of the shared Markdown vault ([K1](specs/knowledge.md)). Created with mode 700 when missing. Keep it outside project shell mounts and back it up with the database. Without it the Knowledge view reports the vault as unavailable. |
 | `BS_COORDINATOR` | unset | `hermes` connects an existing Hermes Agent API server and makes the browser settings read-only. `fake` is a deterministic test adapter, allowed only with the stub. Unset: messages cannot be sent. |
 | `BS_COORDINATOR_URL` | `http://127.0.0.1:8642` | Base URL of the Hermes API server. |
 | `BS_COORDINATOR_KEY_FILE` | — | File holding the Hermes `API_SERVER_KEY` (mode 600). Required for `hermes`. |
