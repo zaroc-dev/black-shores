@@ -4,6 +4,10 @@ cd "$(dirname "$0")/.."
 state="${BS_STATE_DIR:-$PWD/.local}"
 export BS_SOCKET="$state/socket"
 export PGDATA="$state/postgres"
+# Local development uses the deterministic fixtures and the loopback owner stub.
+# Deployments run the binary directly with the defaults: authentication required, no fixtures.
+export BS_FIXTURES="${BS_FIXTURES-demo}"
+export BS_AUTH_MODE="${BS_AUTH_MODE-local_test_stub}"
 
 start_db() {
   install -d -m 700 "$state" "$BS_SOCKET"

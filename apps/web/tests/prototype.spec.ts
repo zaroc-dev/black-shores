@@ -394,6 +394,13 @@ async function mockApi(page: Page, options: { assignTarget?: boolean } = {}) {
     if (!state.up) return route.abort('connectionrefused');
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
     if (path === '/api/ready') return route.fulfill({ body: 'ready' });
+    if (path === '/api/auth/session')
+      return json({
+        mode: 'local_test_stub',
+        authenticated: true,
+        setupRequired: false,
+        actor: { id: 'owner', name: 'Owner' },
+      });
     if (path === '/api/projects') {
       if (state.failWorkspaceLoads > 0) {
         state.failWorkspaceLoads -= 1;
@@ -1084,6 +1091,13 @@ async function planningApi(page: Page) {
     }
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
     if (path === '/api/ready') return route.fulfill({ body: 'ready' });
+    if (path === '/api/auth/session')
+      return json({
+        mode: 'local_test_stub',
+        authenticated: true,
+        setupRequired: false,
+        actor: { id: 'owner', name: 'Owner' },
+      });
     if (req.method() === 'GET') {
       if (path === '/api/projects') {
         const all = url.search === '?includeArchived=true';

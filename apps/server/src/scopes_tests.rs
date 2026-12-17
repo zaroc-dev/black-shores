@@ -126,7 +126,7 @@ async fn pc02c_01_scope_update_material_edits_and_migration() -> Result<()> {
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
 
     // Legacy seeded scope_version row was not mutated (title NULL, immutable trigger untouched).
     let legacy_title: Option<String> = db

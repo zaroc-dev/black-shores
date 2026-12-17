@@ -1,4 +1,7 @@
 mod api;
+mod auth;
+#[cfg(test)]
+mod auth_tests;
 mod commands;
 mod epics;
 #[cfg(test)]
@@ -52,7 +55,7 @@ async fn ready() -> (StatusCode, &'static str) {
         connect()
             .await?
             .query_one(
-                "SELECT version FROM schema_migrations WHERE version = 5",
+                "SELECT version FROM schema_migrations WHERE version = 6",
                 &[],
             )
             .await?;
@@ -64,9 +67,36 @@ async fn ready() -> (StatusCode, &'static str) {
     }
 }
 
+static FIXTURES: std::sync::RwLock<Option<bool>> = std::sync::RwLock::new(None);
+
+/// Demonstration data (example projects, the deterministic specialist and fixture
+/// conversations) exists only in tests and the explicit `BS_FIXTURES=demo` mode.
+fn fixtures_enabled() -> bool {
+    if let Some(value) = *FIXTURES.read().unwrap() {
+        return value;
+    }
+    cfg!(test)
+}
+
+fn set_fixtures(enabled: bool) {
+    *FIXTURES.write().unwrap() = Some(enabled);
+}
+
+fn parse_fixtures(raw: Option<&str>) -> Result<bool> {
+    match raw {
+        None | Some("") | Some("off") => Ok(false),
+        Some("demo") => Ok(true),
+        Some(other) => Err(format!("unknown BS_FIXTURES: {other}").into()),
+    }
+}
+
 async fn migrate() -> Result<()> {
     let mut client = connect().await?;
     let tx = client.transaction().await?;
+    if fixtures_enabled() {
+        tx.batch_execute("SET LOCAL bs.keep_fixtures = 'on'")
+            .await?;
+    }
     tx.batch_execute(
         "SELECT pg_advisory_xact_lock(132405);
          CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -81,6 +111,7 @@ async fn migrate() -> Result<()> {
         (3, include_str!("../migrations/003_projects.sql")),
         (4, include_str!("../migrations/004_epics.sql")),
         (5, include_str!("../migrations/005_scopes_dependencies.sql")),
+        (6, include_str!("../migrations/006_auth.sql")),
     ] {
         if tx
             .query_opt(
@@ -103,7 +134,7 @@ async fn migrate() -> Result<()> {
 }
 
 fn parse_bind_addr(raw: Option<&str>) -> Result<std::net::SocketAddr> {
-    // The owner identity is a development stub, so only loopback addresses are accepted.
+    // The API is reached through a local reverse proxy, so only loopback addresses are accepted.
     let addr: std::net::SocketAddr = raw.unwrap_or("127.0.0.1:3210").parse()?;
     if !addr.ip().is_loopback() {
         return Err("BS_ADDR must be a loopback address".into());
@@ -133,17 +164,56 @@ async fn shutdown_signal() {
     }
 }
 
+fn env_opt(name: &str) -> Result<Option<String>> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn configure() -> Result<()> {
+    set_fixtures(parse_fixtures(env_opt("BS_FIXTURES")?.as_deref())?);
+    let mode = auth::parse_mode(env_opt("BS_AUTH_MODE")?.as_deref())?;
+    if fixtures_enabled() && mode == auth::Mode::Required {
+        return Err("BS_FIXTURES=demo requires BS_AUTH_MODE=local_test_stub".into());
+    }
+    auth::set_mode(mode);
+    auth::validate_settings()
+}
+
+const USAGE: &str =
+    "usage: black-shores [migrate | create-setup-token [--ttl-minutes N] | set-owner-password]";
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    if env::args().nth(1).as_deref() == Some("migrate") {
-        return migrate().await;
+    configure()?;
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("migrate") => return migrate().await,
+        Some("create-setup-token") => {
+            let ttl = match args.get(1..).unwrap_or_default() {
+                [] => 60,
+                [flag, value] if flag == "--ttl-minutes" => value.parse()?,
+                _ => return Err(USAGE.into()),
+            };
+            migrate().await?;
+            println!("{}", auth::create_setup_token(ttl).await?);
+            return Ok(());
+        }
+        Some("set-owner-password") => {
+            // Read from stdin so the password never appears in process arguments.
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            migrate().await?;
+            auth::set_owner_password(line.trim_end_matches(['\r', '\n'])).await?;
+            eprintln!("Owner password set; existing sessions were revoked.");
+            return Ok(());
+        }
+        Some(_) => return Err(USAGE.into()),
     }
-    let raw_addr = match env::var("BS_ADDR") {
-        Ok(value) => Some(value),
-        Err(env::VarError::NotPresent) => None,
-        Err(error) => return Err(error.into()),
-    };
-    let addr = parse_bind_addr(raw_addr.as_deref())?;
+    let addr = parse_bind_addr(env_opt("BS_ADDR")?.as_deref())?;
     migrate().await?;
     let listener = TcpListener::bind(addr).await?;
     println!(
@@ -154,17 +224,20 @@ async fn main() -> Result<()> {
 }
 
 async fn serve(listener: TcpListener) -> Result<()> {
-    fake::drain().await?;
+    let fixtures = fixtures_enabled();
+    if fixtures {
+        fake::drain().await?;
+    }
     let worker = async {
         loop {
             tokio::time::sleep(Duration::from_millis(300)).await;
-            if let Err(e) = fake::drain().await {
+            if fixtures && let Err(e) = fake::drain().await {
                 eprintln!("Fixture run pending: {e:?}");
             }
         }
     };
-    let server = axum::serve(listener, api::router().route("/api/ready", get(ready)))
-        .with_graceful_shutdown(shutdown_signal());
+    let server =
+        axum::serve(listener, api::service(get(ready))).with_graceful_shutdown(shutdown_signal());
     tokio::select! {
         result = std::future::IntoFuture::into_future(server) => result?,
         () = worker => unreachable!(),

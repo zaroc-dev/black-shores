@@ -1,6 +1,6 @@
-use crate::{commands, connect, fake};
+use crate::{auth, commands, connect, fake};
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Path, RawQuery, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -24,7 +24,7 @@ impl From<tokio_postgres::Error> for Error {
     }
 }
 
-fn internal(e: impl std::fmt::Debug) -> Error {
+pub(crate) fn internal(e: impl std::fmt::Debug) -> Error {
     eprintln!("Database error: {e:?}");
     Error(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -112,7 +112,12 @@ pub fn router() -> Router {
         .route("/api/revisions/{id}", get(revision))
         .route("/api/revisions/{id}/files/{name}", get(file))
         .route("/api/conversations", get(conversations))
-        .route("/api/decisions", get(decisions));
+        .route("/api/decisions", get(decisions))
+        .route("/api/auth/session", get(auth::session))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/setup", post(auth::setup))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/password", post(auth::change_password));
     for op in [
         "create", "priority", "move", "assign", "reviews", "complete",
     ] {
@@ -126,26 +131,49 @@ pub fn router() -> Router {
     app
 }
 
+/// Every route, including readiness, behind the authentication guard.
+pub fn service(ready: axum::routing::MethodRouter) -> Router {
+    router()
+        .route("/api/ready", ready)
+        .layer(axum::middleware::from_fn(auth::guard))
+}
+
+/// The authenticated actor; routes mounted without the guard (unit tests) act as owner.
+fn actor(actor: Option<Extension<auth::Actor>>) -> String {
+    actor.map_or_else(|| "owner".to_owned(), |Extension(a)| a.0)
+}
+
 async fn command(
     State(op): State<&'static str>,
+    who: Option<Extension<auth::Actor>>,
     Path(target): Path<String>,
     body: std::result::Result<Json<Value>, JsonRejection>,
 ) -> Reply {
     let Json(body) = body.map_err(|_| invalid())?;
-    commands::submit(op, &target, body).await.map(Json)
+    commands::submit(&actor(who), op, &target, body)
+        .await
+        .map(Json)
 }
 
-async fn create_project(body: std::result::Result<Json<Value>, JsonRejection>) -> Reply {
+async fn create_project(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
     let Json(body) = body.map_err(|_| invalid())?;
-    commands::submit("project.create", "", body).await.map(Json)
+    commands::submit(&actor(who), "project.create", "", body)
+        .await
+        .map(Json)
 }
 
 async fn create_epic(
+    who: Option<Extension<auth::Actor>>,
     Path(key): Path<String>,
     body: std::result::Result<Json<Value>, JsonRejection>,
 ) -> Reply {
     let Json(body) = body.map_err(|_| invalid())?;
-    commands::submit("epic.create", &key, body).await.map(Json)
+    commands::submit(&actor(who), "epic.create", &key, body)
+        .await
+        .map(Json)
 }
 
 async fn one(sql: &str, key: &str) -> Reply {
@@ -303,10 +331,20 @@ async fn file(Path((id, name)): Path<(String, String)>) -> Result<Response> {
 
 async fn conversations() -> Reply {
     database().await?;
-    Ok(Json(fake::conversations()))
+    if crate::fixtures_enabled() {
+        return Ok(Json(fake::conversations()));
+    }
+    Ok(Json(json!({
+        "coordinator": {"name": "Shorekeeper", "online": false},
+        "primaryId": null,
+        "threads": []
+    })))
 }
 
 async fn decisions() -> Reply {
     database().await?;
-    Ok(Json(fake::decisions()))
+    if crate::fixtures_enabled() {
+        return Ok(Json(fake::decisions()));
+    }
+    Ok(Json(json!({"decisions": []})))
 }

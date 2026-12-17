@@ -1,6 +1,20 @@
-# Local prototype API
+Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 6 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting `owner` from the verified session (or, in the loopback development stub, from the installation). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled owner is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
 
-Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused. `GET /api/ready` returns `200 ready` once schema migration 5 is applied, or `503 unavailable`. Use same-origin `/api` paths via the development proxy. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the local `owner` actor from the seeded workspace (`actor.id = 'owner'` and `disabled_at IS NULL`). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled owner is rejected with `403 forbidden` on reads and before command receipt lookup or replay. This loopback stub is for local development only.
+## Authentication
+
+With `BS_AUTH_MODE=required` (the default), every route except `GET /api/ready`, `GET /api/auth/session` and the sign-in routes below returns `401 {"error":"unauthenticated"}` without a valid session. `BS_AUTH_MODE=local_test_stub` disables sign-in for loopback development and fixture tests only.
+
+Every non-GET request must send `X-Requested-With: black-shores` (`403 csrf_failed` otherwise). When the browser sends `Origin`, it must match the request `Host` or an entry of `BS_TRUSTED_ORIGINS` (`403 untrusted_origin`). Sessions use an HttpOnly, `SameSite=Strict` cookie (`__Host-bs_session` with `BS_COOKIE_SECURE=1`, otherwise `bs_session`). They expire after 30 days, or 7 days without use. Only SHA-256 digests of session and setup tokens are stored; passwords are stored as Argon2id hashes.
+
+| Route | Body | Result |
+| --- | --- | --- |
+| `GET /api/auth/session` | — | `{"mode":"required","authenticated":false,"setupRequired":true,"actor":null}` |
+| `POST /api/auth/setup` | `{"token":"bs_setup_…","password":"…","name":"Ada"}` | Sets the first owner password from a one-time token, signs in. `401 invalid_setup_token`, `409 already_set_up`, `400 weak_password` (fewer than 12 characters) |
+| `POST /api/auth/login` | `{"password":"…"}` | Sets the session cookie. `401 invalid_credentials`; `429 too_many_attempts` after 10 failures in 10 minutes |
+| `POST /api/auth/logout` | `{}` | Revokes the current session and clears the cookie |
+| `POST /api/auth/password` | `{"currentPassword":"…","newPassword":"…"}` | Changes the password, revokes all other sessions and issues a new cookie |
+
+Operators run `black-shores create-setup-token [--ttl-minutes N]` (default 60) to print a setup token, or `black-shores set-owner-password` with the password on standard input to set or reset it directly; a reset revokes every session.
 
 ## Board
 
@@ -143,7 +157,9 @@ Review verdicts are `feedback` (comment only), `reject`, `request_changes` and `
 {"artifacts":[{"id":"a","issueId":"i","issueKey":"WEB-1","projectKey":"WEB","name":"Dashboard","kind":"html","currentRevisionId":"v1","revisions":[{"id":"v1","number":1,"previousId":null,"runId":"r","producer":"Demo specialist","createdAt":"2026-01-01T10:00:00Z","summary":"Wide sidebar","verdict":null,"files":[{"name":"index.html","mediaType":"text/html","url":"/api/revisions/v1/files/index.html","digest":"sha256hex"}],"reviews":[{"id":"x","revisionId":"v1","verdict":"feedback","feedback":"Looks good","createdAt":"2026-01-01T10:01:00Z","author":"Owner"}]}]}]}
 ```
 
-## Home fixtures
+## Home conversations and decisions
+
+Without fixtures, `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":null,"threads":[]}` and `GET /api/decisions` returns `{"decisions":[]}`. With `BS_FIXTURES=demo`:
 
 - `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":"primary","threads":[{"id":"primary","kind":"primary","title":"Home","messages":[{"role":"owner","text":"What is pending?"}]}]}`. Dedicated threads have kind `dedicated`. Roles are `owner` and `coordinator`.
 - `GET /api/decisions` returns `{"decisions":[{"id":"d1","threadId":"layout","iteration":1,"issueKey":"WEB-1","action":"Review layout","consequence":"Use the compact layout"}]}`. These two endpoints are read-only synthetic context. Use the global feed for recent artifacts.

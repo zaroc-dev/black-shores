@@ -2,7 +2,9 @@
 
 A self-hosted workspace for assigning work to agents and reviewing what they produce. A project can be a repository, a university module, a trip or a design for a 3D printer. You own the priorities and decide what ships.
 
-**First persistent prototype.** The SvelteKit UI uses the Axum API and local PostgreSQL database for the board, issues, fixture runs, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. A deterministic demo specialist produces trusted HTML and Markdown fixtures; it does not call a real model. Home conversations and pending decisions are read-only fixtures, and the coordinator is offline. No agent provider, forge, remote host, scheduler or external account is contacted.
+**Persistent prototype.** The SvelteKit UI uses the Axum API and PostgreSQL for projects, epics, the board, issues, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. The owner signs in with a password; sessions are stored server-side. A real installation starts empty. Agent execution, coordinator chat, forges, remote hosts, schedulers and external accounts are not connected yet.
+
+For local development and tests, `tools/dev` runs with deterministic fixtures (`BS_FIXTURES=demo`): example projects, a demo specialist that produces trusted HTML and Markdown outputs without calling a model, and read-only conversation and decision fixtures. Fixture mode also uses a loopback owner stub instead of sign-in (`BS_AUTH_MODE=local_test_stub`). Deployments never enable either; see [deployment](docs/deploy.md).
 
 The standalone demo and `?demo=1` use a separate browser-storage simulation. They illustrate later features as well as the first prototype; they are not connected to the database.
 
@@ -26,9 +28,11 @@ If Nix reports that `nix-command` or `flakes` is disabled, use `nix --extra-expe
 
 For the browser-storage demo without the API, use `npm --prefix apps/web run dev` after installing the dependencies and open the printed address with `?demo=1`. For a portable copy, run `npm --prefix apps/web run demo` and open `.local/demo/demo.html` in a browser. The file embeds the UI, icons and font. File and development origins have separate browser storage. Settings → Reset prototype clears only the browser-storage demo, not PostgreSQL. Use sample information only.
 
-The API uses a local owner identity stub, not production authentication. Keep the web server and API bound to loopback; do not expose them through a public reverse proxy or use Vite's `--host 0.0.0.0`. From another computer, forward the web port over SSH (for example, `ssh -N -L 5173:127.0.0.1:5173 user@server`) and open `http://127.0.0.1:5173` locally. Substitute the host and the port Vite actually prints.
+In development, the API uses a loopback owner stub. Keep the web server and API bound to loopback; do not use Vite's `--host 0.0.0.0`. To reach an installation from another computer, deploy it behind a reverse proxy with authentication required, as described in [deployment](docs/deploy.md).
 
 ## Try the persistent prototype
+
+With `tools/dev` (fixture mode):
 
 - Home shows recent artifacts and read-only conversation/decision fixtures. Shorekeeper is offline; manual board and review actions remain usable.
 - Open Atlas, expand **1/2 subissues**, and filter by Blocked. The matching child stays visible in its parent's column.

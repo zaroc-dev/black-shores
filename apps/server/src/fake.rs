@@ -73,7 +73,7 @@ pub async fn drain() -> crate::Result<()> {
     {
         let run: &str = row.get(0);
         let body = json!({"idempotencyKey":run,"expectedVersion":row.get::<_,i32>(2),"runId":run});
-        if let Err(e) = commands::submit("finish", row.get(1), body).await {
+        if let Err(e) = commands::submit("specialist", "finish", row.get(1), body).await {
             eprintln!("Fixture run deferred: {e:?}");
         }
     }

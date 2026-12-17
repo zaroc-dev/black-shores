@@ -7,6 +7,8 @@ const btn = (page: Page, name: string | RegExp) =>
 
 const openNav = async (page: Page, name: string) => {
   const navBtn = btn(page, 'Open navigation');
+  // The workspace mounts after the session probe; wait for its shell first.
+  await expect(navBtn.or(page.locator('nav')).first()).toBeVisible();
   if (await navBtn.isVisible()) await navBtn.click();
   await page.locator('nav').getByRole('button', { name, exact: true }).click();
 };
