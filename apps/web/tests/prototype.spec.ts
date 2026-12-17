@@ -1444,6 +1444,9 @@ test(
     // Switching tabs clears filter values but keeps the filter panel open.
     await tab(page, 'List').click();
     await page.getByLabel('Epic').selectOption({ label: 'Launch week' });
+    // The list groups like the board: the inherited child sits under its matching parent.
+    await expect(btn(page, /OPS-2/)).toHaveCount(0);
+    await btn(page, /0\/1 subissues/).click();
     await expect(btn(page, /OPS-2/)).toBeVisible();
 
     // A nonempty epic cannot be deleted.
