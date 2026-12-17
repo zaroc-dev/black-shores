@@ -14,6 +14,8 @@ import {
   type Stage,
   type Thread,
   type Turn,
+  type ConversationApproval,
+  type ApprovalChoice,
   type WorkspaceData,
   type WorkspaceEvent,
 } from './fixtures';
@@ -1450,6 +1452,53 @@ export class Workspace {
     const key = this.intentKey(slot, turn.id);
     try {
       const thread = await this.source.retryMessage({ messageId: turn.id, idempotencyKey: key });
+      this.conversationIntents.delete(slot);
+      this.putThread(thread);
+      this.syncConversationPolling();
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+      if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    }
+  }
+
+  /** Answer one coordinator approval prompt; the server relays it to the exact run. */
+  async decideApproval(approval: ConversationApproval, choice: ApprovalChoice) {
+    if (!this.source.decideApproval) return;
+    const slot = 'approve ' + approval.id;
+    const key = this.intentKey(slot, choice);
+    try {
+      const thread = await this.source.decideApproval({
+        approvalId: approval.id,
+        choice,
+        idempotencyKey: key,
+      });
+      this.conversationIntents.delete(slot);
+      this.putThread(thread);
+      this.syncConversationPolling();
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+      if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    }
+  }
+
+  /** Autonomous threads answer approval prompts “once” automatically. */
+  async setAutonomy(autoApprove: boolean) {
+    const t = this.chat;
+    if (t.archived) return;
+    if (!this.isHttp || !this.source.setAutonomy) {
+      t.autoApprove = autoApprove;
+      return;
+    }
+    const slot = 'autonomy ' + t.id;
+    const key = this.intentKey(slot, String(autoApprove));
+    try {
+      const thread = await this.source.setAutonomy({
+        threadId: t.id,
+        autoApprove,
+        idempotencyKey: key,
+      });
       this.conversationIntents.delete(slot);
       this.putThread(thread);
       this.syncConversationPolling();

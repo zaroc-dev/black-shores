@@ -18,4 +18,6 @@ These are proposals, not owner decisions. Resolve each before the indicated beha
 | Forge sync | Does assignment authorize work or only intake? | Import immediately and apply per-project start policy. Treat mentions as requests subject to actor checks |
 | Forge sync | Should an upstream close stop an active run? | Suspend further dispatch and ask about ongoing work |
 | Automations | Where should recurring work appear? | Group routine occurrences in automation history by default. Keep results in Artifacts, decisions in Inbox and let the owner pin work to the board |
+| Coordinator approvals | Should coordinator approval requests also appear in the inbox? | Show them in the conversation first ([H5](specs/home.md#h5--coordinator-approvals-and-activity)). Add inbox rows grouped by thread once the inbox covers conversation threads |
+| Coordinator questions | How should clarifying questions from a coordinator run be answered? | Relay them like approvals, with free text or the offered choices. Until then, a run that asks waits until the coordinator's timeout |
 | Distribution | Which license and public name are appropriate? | Keep Black Shores as the working name and defer licensing until distribution |

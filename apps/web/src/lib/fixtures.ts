@@ -265,6 +265,30 @@ export type PendingDecision = {
   readOnly?: boolean;
 };
 
+/** A coordinator prompt waiting on (or answered by) the owner. Text is provider output. */
+export type ConversationApproval = {
+  id: string;
+  state: 'pending' | 'answering' | 'answered' | 'expired' | 'failed';
+  command: string;
+  description: string;
+  choices: ApprovalChoice[];
+  choice?: ApprovalChoice | null;
+  decidedBy?: 'owner' | 'auto' | null;
+  error?: string | null;
+};
+
+export type ApprovalChoice = 'once' | 'session' | 'deny';
+
+/** One tool call of a coordinator run, as untrusted provider previews. */
+export type ToolCall = {
+  id: string;
+  tool: string;
+  input: string;
+  output?: string | null;
+  state: 'running' | 'ok' | 'error';
+  durationMs?: number | null;
+};
+
 export type ThreadMessage = {
   role: 'owner' | 'coordinator';
   text: string;
@@ -275,6 +299,8 @@ export type ThreadMessage = {
   replyTo?: string | null;
   /** Which adapter produced a reply: hermes (live), fake (test) or fixture. */
   adapter?: string | null;
+  approvals?: ConversationApproval[];
+  tools?: ToolCall[];
 };
 
 export type Turn = {
@@ -285,6 +311,8 @@ export type Turn = {
   state?: ThreadMessage['state'];
   error?: string | null;
   replyAdapter?: string | null;
+  approvals?: ConversationApproval[];
+  tools?: ToolCall[];
 };
 
 export type Thread = {
@@ -292,6 +320,8 @@ export type Thread = {
   kind?: 'primary' | 'dedicated';
   title: string;
   archived: boolean;
+  /** Autonomous: the coordinator's approval prompts are answered “once” automatically. */
+  autoApprove?: boolean;
   draft: string;
   turns: Turn[];
   messages?: ThreadMessage[];

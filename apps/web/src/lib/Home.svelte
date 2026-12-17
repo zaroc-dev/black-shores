@@ -11,6 +11,9 @@
   import Plus from '@lucide/svelte/icons/plus';
   import X from '@lucide/svelte/icons/x';
   import MessagesSquare from '@lucide/svelte/icons/messages-square';
+  import Zap from '@lucide/svelte/icons/zap';
+  import ShieldCheck from '@lucide/svelte/icons/shield-check';
+  import TurnActivity from './TurnActivity.svelte';
   import type { Workspace } from './workspace.svelte';
   import Ocean from './Ocean.svelte';
   import Butterfly from './Butterfly.svelte';
@@ -106,6 +109,7 @@
           <ArrowLeft />
         </Button>
         <h2 class="min-w-0 truncate text-[19px]">{ui.chat.title}</h2>
+        {#if ui.chat.autoApprove}<Badge variant="warning"><Zap />Autonomous</Badge>{/if}
         <Button
           variant="outline"
           class="ml-auto"
@@ -151,6 +155,11 @@
                 <small class="ml-auto text-xs text-muted-foreground" role="status">
                   Waiting to send{turn.error ? ' · ' + turn.error : ''}
                 </small>
+              {:else if turn.state === 'delivering' && turn.approvals?.some((a) => a.state === 'pending')}
+                <small class="ml-auto flex items-center gap-1.5 text-xs text-warning" role="status">
+                  <span class="size-1.5 rounded-full bg-warning"></span>{coordinatorName} is waiting for your
+                  approval
+                </small>
               {:else if turn.state === 'delivering'}
                 <small
                   class="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -174,6 +183,7 @@
                 </div>
               {/if}
             {/if}
+            <TurnActivity {ui} {turn} name={coordinatorName} />
             {#if turn.reply}
               <div class="mt-4 flex items-start gap-3">
                 <span
@@ -295,6 +305,22 @@
                 </option>{/each}
             </select>
           </label>
+          {#if !ui.isHttp || ui.data.coordinatorConfigured}<InputGroup.Button
+              size="sm"
+              class={cn(
+                'gap-1.5 px-2 text-[13px]',
+                ui.chat.autoApprove ? 'text-warning' : 'text-muted-foreground',
+              )}
+              aria-pressed={Boolean(ui.chat.autoApprove)}
+              title={ui.chat.autoApprove
+                ? `${coordinatorName} runs commands without asking in this conversation (its hard safety blocks still apply). Click to ask first again.`
+                : `${coordinatorName} asks before risky commands. Click to let it work on its own in this conversation.`}
+              onclick={() => ui.setAutonomy(!ui.chat.autoApprove)}
+            >
+              {#if ui.chat.autoApprove}<Zap class="size-3.5" />Autonomous{:else}<ShieldCheck
+                  class="size-3.5"
+                />Ask first{/if}
+            </InputGroup.Button>{/if}
           {#if home && ui.chat.turns.length}<InputGroup.Button
               size="icon-sm"
               class="ml-auto"

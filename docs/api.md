@@ -164,9 +164,12 @@ Conversations persist in PostgreSQL. `GET /api/conversations` returns the coordi
 ```json
 {"coordinator":{"name":"Shorekeeper","configured":true,"adapter":"hermes","live":true,"online":true},
  "primaryId":"t1",
- "threads":[{"id":"t1","kind":"primary","title":"Home","archivedAt":null,"createdAt":"…","sourceThreadId":null,
-   "messages":[{"id":"m1","seq":1,"role":"owner","text":"What is blocked?","state":"delivered","error":null,"replyTo":null,"adapter":null,"createdAt":"…"},
-               {"id":"m2","seq":2,"role":"coordinator","text":"…","state":"received","error":null,"replyTo":"m1","adapter":"hermes","createdAt":"…"}]}]}
+ "threads":[{"id":"t1","kind":"primary","title":"Home","archivedAt":null,"createdAt":"…","sourceThreadId":null,"autoApprove":false,
+   "messages":[{"id":"m1","seq":1,"role":"owner","text":"Clean the build","state":"delivered","error":null,"replyTo":null,"adapter":null,"createdAt":"…",
+                "approvals":[{"id":"a1","state":"answered","command":"rm -rf build/","description":"recursive delete","choices":["once","session","deny"],
+                              "choice":"once","decidedBy":"owner","decidedAt":"…","error":null,"createdAt":"…"}],
+                "tools":[{"id":"c1","tool":"terminal","input":"ls -la","output":"total 0","state":"ok","durationMs":1250}]},
+               {"id":"m2","seq":2,"role":"coordinator","text":"…","state":"received","error":null,"replyTo":"m1","adapter":"hermes","createdAt":"…","approvals":[],"tools":[]}]}]}
 ```
 
 `live` is true only for a real coordinator adapter; replies from the test adapter carry `adapter: "fake"` and fixture transcripts `adapter: "fixture"`. Owner messages move from `queued` to `delivering` to `delivered` or `failed` (with `error`). While the coordinator is unreachable a message stays `queued` with the reason in `error` and is retried; after 30 minutes, or two hours without a reply, it fails. A reply has `replyTo` set to the message that asked and always stays in that thread, even after `/new`.
@@ -174,13 +177,17 @@ Conversations persist in PostgreSQL. `GET /api/conversations` returns the coordi
 | Route | Body | Result |
 | --- | --- | --- |
 | `POST /api/conversations/{threadId}/messages` | `{"idempotencyKey":"k","text":"…"}` | `{"messageId":"m","thread":{…}}`. Only queues the message; no network call happens in the request. `409 archived_thread`, `409 coordinator_unavailable` when no adapter is configured, `400 invalid_input` for blank text or more than 20,000 characters |
-| `POST /api/conversations/new` | `{"idempotencyKey":"k","expectedPrimaryId":"t1"}` | `{"primaryId":"t2","archivedId":"t1","thread":{…}}`. Archives the primary thread (titled after its first message) and opens a new one with a fresh provider session. Invokes no model. `409 stale_primary` with `currentPrimaryId` |
-| `POST /api/conversations/{threadId}/branch` | `{"idempotencyKey":"k","title":"…","sourceMessageId":"m"}` | `{"thread":{…}}`. A dedicated thread; its first provider turn receives the source thread's history up to the source message |
+| `POST /api/conversations/new` | `{"idempotencyKey":"k","expectedPrimaryId":"t1","autoApprove":false}` | `{"primaryId":"t2","archivedId":"t1","thread":{…}}`. Archives the primary thread (titled after its first message) and opens a new one with a fresh provider session. Invokes no model. `409 stale_primary` with `currentPrimaryId` |
+| `POST /api/conversations/{threadId}/branch` | `{"idempotencyKey":"k","title":"…","sourceMessageId":"m","autoApprove":false}` | `{"thread":{…}}`. A dedicated thread; its first provider turn receives the source thread's history up to the source message |
 | `POST /api/messages/{messageId}/retry` | `{"idempotencyKey":"k"}` | `{"thread":{…}}`. Requeues a failed owner message under a new provider idempotency key. `409 not_failed` |
+| `POST /api/conversations/{threadId}/autonomy` | `{"idempotencyKey":"k","autoApprove":true}` | `{"thread":{…}}`. An autonomous thread answers new approval prompts with `once`; switching on also answers the prompts already pending in that thread. `409 archived_thread` |
+| `POST /api/conversation-approvals/{approvalId}/decide` | `{"idempotencyKey":"k","choice":"once"}` | `{"thread":{…}}`. `choice` is `once`, `session` or `deny` and must be offered by the prompt. Records the decision as `answering`; the dispatcher relays it. `409 approval_not_pending` once decided or expired, `400 invalid_input` for another choice |
 
-All four use the command receipt rules above: an exact retry replays, a changed body under the same key returns `409 idempotency_conflict`.
+`autoApprove` is optional on `new` and `branch`. All of these use the command receipt rules above: an exact retry replays, a changed body under the same key returns `409 idempotency_conflict`.
 
 The server delivers queued messages one at a time per thread. The Hermes adapter calls `POST /v1/runs` with the thread's provider session as `session_id` and `Idempotency-Key: <messageId>:<generation>`, so a resubmission after a crash returns the original run instead of running twice, then polls `GET /v1/runs/{id}`.
+
+A run in `waiting_for_approval` reports its prompts (`pending_controls`, or `approval` on older Hermes servers). Each becomes an approval on the asking message; Hermes' `always` choice is dropped. A decision is sent with `POST /v1/runs/{id}/approval` and the exact `request_id` and `execution_generation`. A `404` or `409` marks it `expired`; a prompt the run no longer reports, or any prompt left when the run ends, expires too. Tool calls are read from `GET /v1/runs/{id}/events` with `Last-Event-ID`, so each poll replays only newer events; previews are capped at 2,000 characters.
 
 `GET /api/decisions` returns persistent workspace decision requests (`{"decisions":[...]}`), plus fixture decisions when `BS_FIXTURES=demo` is enabled and no persistent decisions exist yet.
 

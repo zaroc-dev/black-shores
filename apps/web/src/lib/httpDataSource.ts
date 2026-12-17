@@ -41,6 +41,8 @@ import {
   type NewPrimaryCommand,
   type BranchThreadCommand,
   type RetryMessageCommand,
+  type DecideApprovalCommand,
+  type SetAutonomyCommand,
 } from './dataSource';
 import {
   emptyWorkspaceData,
@@ -196,6 +198,7 @@ type ApiThread = {
   kind: 'primary' | 'dedicated';
   title: string;
   archivedAt?: string | null;
+  autoApprove?: boolean;
   messages: ThreadMessage[];
 };
 
@@ -345,6 +348,8 @@ function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
       return dependencyBlockedMessage;
     case 'archived_thread':
       return 'This conversation is archived. Continue on Home or in a new thread.';
+    case 'approval_not_pending':
+      return 'This request was already answered or is no longer waiting. Showing its current state.';
     case 'stale_primary':
       return 'The Home conversation was already reset elsewhere. Showing the current one.';
     case 'coordinator_unavailable':
@@ -603,6 +608,8 @@ function mapThread(t: ApiThread): Thread {
         id: msg.id,
         state: msg.state,
         error: msg.error ?? null,
+        approvals: msg.approvals ?? [],
+        tools: msg.tools ?? [],
       };
       turns.push(turn);
       if (msg.id) byId.set(msg.id, turn);
@@ -622,6 +629,7 @@ function mapThread(t: ApiThread): Thread {
     kind: t.kind,
     title: t.title,
     archived: Boolean(t.archivedAt),
+    autoApprove: Boolean(t.autoApprove),
     draft: '',
     turns,
     messages: t.messages ?? [],
@@ -707,6 +715,7 @@ export class HttpDataSource implements DataSource {
         'stale_primary',
         'coordinator_unavailable',
         'not_failed',
+        'approval_not_pending',
         'duplicate_definition_name',
         'duplicate_agent_name',
         'read_only_declarative',
@@ -863,6 +872,28 @@ export class HttpDataSource implements DataSource {
     const resp = await this.requestJson<{ thread: ApiThread }>(
       `/api/messages/${encodeURIComponent(cmd.messageId)}/retry`,
       { method: 'POST', body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey }) },
+    );
+    return mapThread(resp.thread);
+  }
+
+  async decideApproval(cmd: DecideApprovalCommand): Promise<Thread> {
+    const resp = await this.requestJson<{ thread: ApiThread }>(
+      `/api/conversation-approvals/${encodeURIComponent(cmd.approvalId)}/decide`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey, choice: cmd.choice }),
+      },
+    );
+    return mapThread(resp.thread);
+  }
+
+  async setAutonomy(cmd: SetAutonomyCommand): Promise<Thread> {
+    const resp = await this.requestJson<{ thread: ApiThread }>(
+      `/api/conversations/${encodeURIComponent(cmd.threadId)}/autonomy`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey, autoApprove: cmd.autoApprove }),
+      },
     );
     return mapThread(resp.thread);
   }

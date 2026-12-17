@@ -34,3 +34,5 @@ Sign out and change the password under Settings.
 ## Coordinator
 
 Black Shores does not start or manage the coordinator. To connect Hermes Agent, enable its API server (`API_SERVER_ENABLED=true` and an `API_SERVER_KEY` of at least 16 characters in its `.env`; Hermes silently skips the API server with a shorter key), restart its gateway, and put the same key in the file named by `BS_COORDINATOR_KEY_FILE`. Each Black Shores thread uses its own Hermes API session, so these conversations do not mix with Discord or other surfaces.
+
+Keep Hermes' `approvals.mode` at `manual` so the coordinator asks before risky commands. Black Shores shows each request in the conversation. Raise `approvals.timeout` in the Hermes `config.yaml` so you have time to answer. Hermes denies a request that is still unanswered when the timeout elapses. Autonomous threads answer requests from Black Shores. They need no Hermes bypass, and Hermes' `approvals.deny` rules and hard blocklist still apply.

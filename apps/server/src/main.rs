@@ -29,7 +29,7 @@ use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 9;
+pub(crate) const LATEST_MIGRATION: i32 = 10;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -133,6 +133,10 @@ async fn migrate() -> Result<()> {
         (
             9,
             include_str!("../migrations/009_authority_events_inbox.sql"),
+        ),
+        (
+            10,
+            include_str!("../migrations/010_conversation_approvals_activity.sql"),
         ),
     ] {
         if tx
