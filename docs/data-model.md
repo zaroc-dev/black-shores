@@ -110,6 +110,8 @@ Use the scheduled instant, canonical event identity or manual request key to ded
 | DecisionRequest | issue_id, action, scope_id, policy_version_id, target_digest, summary, state, expires_at, resolved_by?, resolved_at?, reason? |
 | ConversationThread | workspace_id, owner_actor_id, kind (primary or dedicated), project_id?, issue_id?, title, coordinator_actor_id?, source_message_id?, state, archived_at?. At most one active primary per workspace and owner |
 | ConversationMessage | thread_id, sequence, sender_actor_id, body_ref, reply_to_id?, correlation_id. Unique thread and sequence. A delayed reply retains its originating thread |
+| ConversationApproval | message_id, provider_run_id, provider_prompt_id, provider_generation?, command, description, choices, state (pending, answering, answered, expired or failed), choice?, decided_by (owner or auto)?, decided_at?, error?. Unique run and prompt. A thread's `auto_approve` flag answers new prompts once |
+| ConversationToolCall | message_id, provider_run_id, started_seq, call_id?, tool, input_preview, output_preview?, state, duration_ms?. Untrusted display text. Unique run and sequence; the message keeps the last event sequence read |
 | CoordinatorSession | thread_id, coordinator_actor_id, adapter, session_ref, state. Session references cannot span threads |
 | Iteration | thread_id, number, scope_id?, revision_id?, state. Unique thread and number. A discussion cycle can span multiple attempts |
 | InboxItem | actor_id, issue_id?, thread_id?, iteration_id?, category, decision_request_id?, event_id, read_at?, resolved_at? |

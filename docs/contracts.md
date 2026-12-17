@@ -10,6 +10,8 @@ Proposed, transport-independent behavior for the first implementation. Start wit
 | conversation.send / conversation.history | thread ID, message or cursor | correlated reply or authorized transcript page |
 | conversation.branch | source thread, selected exchange, title | dedicated thread with scoped context |
 | conversation.reset | expected primary ID, idempotency key | new active primary without dispatching user text to the model |
+| conversation.approve | approval ID, choice (once, session or deny), idempotency key | decision relayed to the exact run, prompt and generation that asked, or a not-pending conflict |
+| conversation.autonomy | thread ID, on or off, idempotency key | thread whose coordinator prompts are answered once automatically, including any already waiting |
 | project.create | key, title | project and starting policy |
 | issue.create | project, title, optional scope, parent or epic | issue key and version |
 | issue.list | project, filters, cursor, grouping | grouped board page with parent progress and matching child counts, or flat list |

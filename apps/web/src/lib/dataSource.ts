@@ -12,6 +12,7 @@ import type {
   RunProgress,
   Stage,
   Thread,
+  ApprovalChoice,
   WorkspaceData,
   WorkspaceEvent,
 } from './fixtures';
@@ -34,6 +35,7 @@ export type ConflictCode =
   | 'stale_primary'
   | 'coordinator_unavailable'
   | 'not_failed'
+  | 'approval_not_pending'
   | 'duplicate_definition_name'
   | 'duplicate_agent_name'
   | 'read_only_declarative'
@@ -274,6 +276,12 @@ export type BranchThreadCommand = {
   idempotencyKey: string;
 };
 export type RetryMessageCommand = { messageId: string; idempotencyKey: string };
+export type DecideApprovalCommand = {
+  approvalId: string;
+  choice: ApprovalChoice;
+  idempotencyKey: string;
+};
+export type SetAutonomyCommand = { threadId: string; autoApprove: boolean; idempotencyKey: string };
 
 export type AgentsSnapshot = {
   definitions: ProfileDefinition[];
@@ -401,6 +409,8 @@ export interface DataSource {
   newPrimary?(cmd: NewPrimaryCommand): Promise<{ primaryId: string }>;
   branchThread?(cmd: BranchThreadCommand): Promise<Thread>;
   retryMessage?(cmd: RetryMessageCommand): Promise<Thread>;
+  decideApproval?(cmd: DecideApprovalCommand): Promise<Thread>;
+  setAutonomy?(cmd: SetAutonomyCommand): Promise<Thread>;
   loadAgents?(): Promise<AgentsSnapshot>;
   createProfileDefinition?(cmd: CreateProfileDefinitionCommand): Promise<ProfileDefinition>;
   updateProfileDefinition?(cmd: UpdateProfileDefinitionCommand): Promise<ProfileDefinition>;

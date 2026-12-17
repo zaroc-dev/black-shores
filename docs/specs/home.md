@@ -37,6 +37,14 @@ Proposed reset behavior:
 - Late replies stay with the thread that requested them. Refresh stale clients before accepting a send against an archived primary. In a dedicated thread, offer a return to Home before resetting the primary.
 - Keep external channel mappings explicit. Do not copy private Home history into Discord by default.
 
+## H5 · Coordinator approvals and activity
+
+When the coordinator asks before running a command, show the request under the owner message whose run asked. Show the command, the coordinator's reason and the offered choices: Allow once, Allow for this session and Deny. Never offer a choice that changes the coordinator's permanent allowlist. Mark the message as waiting for approval. After a decision, keep the request visible with who decided, the choice and whether the coordinator received it. A request the coordinator stopped waiting for, for example after its own timeout, is marked as expired and cannot be answered. A request in an archived thread can still be answered.
+
+Offer **Ask first** and **Autonomous** in the composer. In an autonomous thread Black Shores answers new requests with *once* and labels them as automatic. Switching autonomy on also answers requests already waiting in that thread. Other threads are unaffected. The coordinator's hard safety blocks still apply. A thread can be created autonomous. [ADR-0022](../adr/0022-coordinator-approvals.md) records the decision.
+
+List the run's tool calls under the message with tool name, input and result previews, duration and failures. Expand the list while a tool is running. Treat these previews and prompt text as untrusted provider output and display them as plain text.
+
 ## Acceptance
 
 - Send two messages across a reload and verify the same primary ID. Branch one exchange, reply in the dedicated thread, then return to the original primary with its draft intact.
@@ -45,3 +53,5 @@ Proposed reset behavior:
 - Open Home with no request. No agent run or briefing starts. Send a question and continue in the configured coordinator conversation.
 - Open the inbox while composing. Inspect one iteration's thread and return. Close the drawer and recover the original draft and project selection.
 - Receive two approvals for different iterations. Resolve one externally and refresh the drawer without disturbing the other. Reject stale actions.
+- Send a message whose run asks for approval. See the request and the run's tool calls. Allow it once and receive the reply. Replaying the decision returns the same result, and a second decision conflicts. A request the coordinator stopped waiting for expires.
+- Switch a thread to Autonomous. The next request is answered automatically and labeled. A waiting request in another thread stays pending. Autonomy survives a reload and cannot change on an archived thread.

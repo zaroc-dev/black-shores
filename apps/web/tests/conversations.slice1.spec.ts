@@ -90,4 +90,47 @@ test.describe.serial('Home conversations through the coordinator adapter', () =>
     await expect(composer(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Return to primary conversation' })).toBeVisible();
   });
+
+  test('approve coordinator requests in chat, see tool calls, and work autonomously', async ({
+    page,
+  }) => {
+    await page.goto(`${harness.baseUrl}/#Conversation`);
+    await expect(composer(page)).toBeEnabled();
+
+    // The run pauses on a prompt; tool calls of the run are listed under the message.
+    await say(page, 'Clean the build [approve] [tools]');
+    const request = page.getByRole('group', { name: 'Approval request' }).last();
+    await expect(request).toContainText('rm -rf build/', { timeout: 10_000 });
+    await expect(page.getByText('waiting for your approval')).toBeVisible();
+    await expect(request.getByRole('button', { name: 'Always' })).toHaveCount(0);
+    await expect(page.getByText('1 tool call').last()).toBeVisible();
+    await page.getByText('1 tool call').last().click();
+    await expect(page.getByRole('list', { name: 'Tool calls' }).last()).toContainText('ls -la');
+
+    // Answering resumes the run; the decision stays visible with the reply.
+    await request.getByRole('button', { name: 'Allow once' }).click();
+    await expect(page.locator('.reply').filter({ hasText: 'Approved (once)' })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(request).toContainText('Allowed once by you');
+    await expect(request.getByRole('button')).toHaveCount(0);
+
+    // Autonomous: the next prompt is approved without asking, and survives a reload.
+    await page.getByRole('button', { name: 'Ask first' }).click();
+    await expect(page.getByRole('button', { name: 'Autonomous' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await say(page, 'Carry on [approve]');
+    await expect(page.locator('.reply').filter({ hasText: 'Approved (once)' })).toHaveCount(2, {
+      timeout: 10_000,
+    });
+    await expect(page.getByRole('group', { name: 'Approval request' }).last()).toContainText(
+      'Allowed once automatically',
+    );
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Autonomous' })).toBeVisible();
+    await page.getByRole('button', { name: 'Autonomous' }).click();
+    await expect(page.getByRole('button', { name: 'Ask first' })).toBeVisible();
+  });
 });

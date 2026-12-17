@@ -128,6 +128,14 @@ pub fn router() -> Router {
             "/api/messages/{id}/retry",
             post(conversation).with_state("conversation.retry"),
         )
+        .route(
+            "/api/conversations/{id}/autonomy",
+            post(conversation).with_state("conversation.autonomy"),
+        )
+        .route(
+            "/api/conversation-approvals/{id}/decide",
+            post(conversation).with_state("conversation.approve"),
+        )
         .route("/api/decisions", get(decisions))
         .route("/api/decisions/{id}/resolve", post(resolve_decision))
         .route("/api/decisions/{id}/revoke", post(revoke_decision))
