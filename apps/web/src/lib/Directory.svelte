@@ -25,6 +25,7 @@
   import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
   import * as Card from '#lib/components/ui/card/index.ts';
   import CoordinatorConnection from './CoordinatorConnection.svelte';
+  import ForgeCredentials from './ForgeCredentials.svelte';
   import Knowledge from './Knowledge.svelte';
   import Learnings from './Learnings.svelte';
   import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
@@ -914,16 +915,20 @@
       {/if}
     {:else}<p class={muted}>No automations configured yet.</p>{/each}
   {:else if view === 'Credentials'}
-    {#if !ui.isHttp}<p class={muted}>Sample bindings only. No secret values are stored.</p>{/if}
-    {#each data.bindings as b}<ListRow>
-        <KeyRound class="text-muted-foreground" /><span class="grid min-w-0 gap-0.5">
-          <strong class="font-medium">{b.name}</strong><small>{b.detail}</small>
-        </span><Button variant="outline" class="ml-auto" onclick={() => (b.active = !b.active)}>
-          {b.active ? 'Revoke' : 'Restore'}
-        </Button>
-      </ListRow>{:else}<p class={muted}>
-        No external credentials enabled. Provider connections are disabled.
-      </p>{/each}
+    {#if ui.isHttp}
+      <ForgeCredentials />
+    {:else}
+      <p class={muted}>Sample bindings only. No secret values are stored.</p>
+      {#each data.bindings as b}<ListRow>
+          <KeyRound class="text-muted-foreground" /><span class="grid min-w-0 gap-0.5">
+            <strong class="font-medium">{b.name}</strong><small>{b.detail}</small>
+          </span><Button variant="outline" class="ml-auto" onclick={() => (b.active = !b.active)}>
+            {b.active ? 'Revoke' : 'Restore'}
+          </Button>
+        </ListRow>{:else}<p class={muted}>
+          No external credentials enabled. Provider connections are disabled.
+        </p>{/each}
+    {/if}
   {:else if view === 'Settings'}
     <Card.Root class={panel}>
       <h2 class={h2}>Personal workspace</h2>

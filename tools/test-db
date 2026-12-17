@@ -10,6 +10,8 @@ cleanup() {
 }
 trap cleanup EXIT
 initdb -U shores -A trust --locale=C --encoding=UTF8 >/dev/null
-pg_ctl -l "$BS_SOCKET/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET'" -w start
+# The cluster is discarded on exit, so skip fsync: otherwise the shutdown checkpoint
+# syncs every per-test database file and can outlast pg_ctl's stop timeout.
+pg_ctl -l "$BS_SOCKET/postgres.log" -o "-c listen_addresses='' -p 5432 -k '$BS_SOCKET' -c fsync=off" -w start
 # Optional arguments narrow the run, for example `tools/test-db pc10_`.
 cargo test --locked -- --ignored "$@"
