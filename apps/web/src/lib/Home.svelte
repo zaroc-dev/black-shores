@@ -26,6 +26,27 @@
   const home = $derived(ui.view === 'Home');
   const coordinatorName = $derived(ui.data.coordinatorName || 'Shorekeeper');
   const unloadedText = $derived(ui.loadError ? 'Unavailable until the local API responds.' : 'Loading…');
+  const canCompose = $derived(
+    ui.isHttp ? Boolean(ui.data.coordinatorConfigured) && !ui.sending : ui.data.online,
+  );
+  const placeholder = $derived(
+    !ui.isHttp
+      ? ui.data.online
+        ? `Ask ${coordinatorName} anything…`
+        : `${coordinatorName} is offline`
+      : !ui.data.coordinatorConfigured
+        ? `${coordinatorName} is not connected to this installation`
+        : ui.data.online
+          ? `Ask ${coordinatorName} anything…`
+          : `${coordinatorName} is unreachable · messages wait until it is back`,
+  );
+  const ownerGreeting = $derived(ui.isHttp ? (ui.ownerName ? ', ' + ui.ownerName : '') : ', Zaroc');
+  function replyLabel(adapter: string | null | undefined) {
+    if (!ui.isHttp) return 'Simulated reply';
+    if (adapter === 'fixture') return 'Fixture transcript';
+    if (adapter === 'fake') return 'Test coordinator · not live';
+    return '';
+  }
   const linkedDecision = $derived(
     ui.data.pending.find((d) => d.key === ui.chat.id || d.threadId === ui.chat.id),
   );
@@ -58,7 +79,7 @@
   <div class="hub">
     {#if home}
       <Butterfly />
-      <h1>{greeting}, Zaroc<span>.</span></h1>
+      <h1>{greeting}{ownerGreeting}<span>.</span></h1>
     {:else}
       <div class="row">
         <button class="icon" aria-label="Return Home" onclick={() => ui.go('Home')}>
@@ -89,25 +110,32 @@
           {#each ui.chat.turns as turn}
             {#if turn.text}
               <div class="bubble">{turn.text}</div>
+              {#if turn.state === 'queued'}
+                <small class="delivery" role="status">
+                  Waiting to send{turn.error ? ' · ' + turn.error : ''}
+                </small>
+              {:else if turn.state === 'delivering'}
+                <small class="delivery" role="status">{coordinatorName} is working on it…</small>
+              {:else if turn.state === 'failed'}
+                <div class="row delivery failed" role="alert">
+                  <small>Not delivered · {turn.error || 'The coordinator did not answer.'}</small>
+                  {#if !ui.chat.archived}<button class="link" onclick={() => ui.retryMessage(turn)}>
+                      Retry
+                    </button>{/if}
+                </div>
+              {/if}
             {/if}
             {#if turn.reply}
               <div class="row">
-                <Butterfly mini /><b>{coordinatorName}</b><small>
-                  {ui.isHttp ? 'Fixture transcript' : 'Simulated reply'}
-                </small>
+                <Butterfly mini /><b>{coordinatorName}</b>{#if replyLabel(turn.replyAdapter)}<small>
+                    {replyLabel(turn.replyAdapter)}
+                  </small>{/if}
               </div>
-              <p>{turn.reply}</p>
+              <p class="reply">{turn.reply}</p>
             {/if}
             <div class="row wrap">
-              {#if !ui.isHttp}
-                <button
-                  class="link"
-                  onclick={() => {
-                    const t = ui.newThread(turn.text.slice(0, 40));
-                    t.turns.push({ ...turn });
-                    ui.go('Conversation', t.id);
-                  }}
-                >
+              {#if !ui.isHttp || (turn.id && turn.reply)}
+                <button class="link" onclick={() => ui.continueInThread(turn)}>
                   <CornerDownRight />Continue in thread
                 </button>
               {/if}
@@ -133,10 +161,8 @@
         <textarea
           rows="2"
           aria-label={'Message ' + coordinatorName}
-          disabled={!ui.data.online}
-          placeholder={ui.data.online
-            ? `Ask ${coordinatorName} anything…`
-            : `${coordinatorName} is offline`}
+          disabled={!canCompose}
+          {placeholder}
           bind:value={ui.chat.draft}
           onkeydown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -179,7 +205,7 @@
             class="send"
             class:push={!home || !ui.chat.turns.length}
             aria-label="Send message"
-            disabled={!ui.data.online}
+            disabled={!canCompose}
             onclick={send}
           >
             <ArrowUp size={21} />
@@ -221,6 +247,19 @@
 </div>
 
 <style>
+  .delivery {
+    display: block;
+    color: var(--muted);
+    margin: -4px 0 10px auto;
+    text-align: right;
+  }
+  .delivery.failed {
+    justify-content: flex-end;
+    color: #ff9b9b;
+  }
+  .reply {
+    white-space: pre-wrap;
+  }
   .center {
     position: relative;
     display: flex;

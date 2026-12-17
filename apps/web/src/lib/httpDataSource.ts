@@ -25,6 +25,10 @@ import {
   type MoveIssueCommand,
   type SetPriorityCommand,
   type SubmitReviewCommand,
+  type SendMessageCommand,
+  type NewPrimaryCommand,
+  type BranchThreadCommand,
+  type RetryMessageCommand,
 } from './dataSource';
 import {
   emptyWorkspaceData,
@@ -39,6 +43,8 @@ import {
   type RunProgress,
   type Stage,
   type Thread,
+  type ThreadMessage,
+  type Turn,
   type WorkspaceData,
 } from './fixtures';
 
@@ -127,15 +133,24 @@ type ApiArtifact = {
   revisions: ApiRevision[];
 };
 
+type ApiThread = {
+  id: string;
+  kind: 'primary' | 'dedicated';
+  title: string;
+  archivedAt?: string | null;
+  messages: ThreadMessage[];
+};
+
 type ApiConversationsResponse = {
-  coordinator: { name: string; online: boolean };
-  primaryId: string;
-  threads: {
-    id: string;
-    kind: 'primary' | 'dedicated';
-    title: string;
-    messages: { role: 'owner' | 'coordinator'; text: string }[];
-  }[];
+  coordinator: {
+    name: string;
+    online: boolean;
+    configured?: boolean;
+    live?: boolean;
+    adapter?: string | null;
+  };
+  primaryId: string | null;
+  threads: ApiThread[];
 };
 
 type ApiDecisionsResponse = {
@@ -244,6 +259,14 @@ function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
       return dependencyCycleMessage;
     case 'dependency_blocked':
       return dependencyBlockedMessage;
+    case 'archived_thread':
+      return 'This conversation is archived. Continue on Home or in a new thread.';
+    case 'stale_primary':
+      return 'The Home conversation was already reset elsewhere. Showing the current one.';
+    case 'coordinator_unavailable':
+      return 'No coordinator is connected to this installation, so the message was not sent. Your draft is kept.';
+    case 'not_failed':
+      return 'That message is no longer failed. Showing the current state.';
     default:
       return body.message || 'Conflict with current server state. Refreshed to the latest state.';
   }
@@ -394,28 +417,44 @@ function attachArtifacts(issues: Issue[], artifacts: ArtifactRecord[]): string[]
   return feed;
 }
 
-function mapThreads(resp: ApiConversationsResponse): Thread[] {
-  return (resp.threads ?? []).map((t) => {
-    const turns: { text: string; reply: string }[] = [];
-    for (const msg of t.messages ?? []) {
-      if (msg.role === 'owner') {
-        turns.push({ text: msg.text, reply: '' });
-      } else if (turns.length && !turns[turns.length - 1].reply) {
-        turns[turns.length - 1].reply = msg.text;
-      } else {
-        turns.push({ text: '', reply: msg.text });
-      }
+function mapThread(t: ApiThread): Thread {
+  const turns: Turn[] = [];
+  const byId = new Map<string, Turn>();
+  for (const msg of t.messages ?? []) {
+    if (msg.role === 'owner') {
+      const turn: Turn = {
+        text: msg.text,
+        reply: '',
+        id: msg.id,
+        state: msg.state,
+        error: msg.error ?? null,
+      };
+      turns.push(turn);
+      if (msg.id) byId.set(msg.id, turn);
+      continue;
     }
-    return {
-      id: t.id,
-      kind: t.kind,
-      title: t.title,
-      archived: false,
-      draft: '',
-      turns,
-      messages: t.messages ?? [],
-    };
-  });
+    // Replies belong to the message that asked, even when later messages were sent first.
+    const asked = msg.replyTo ? byId.get(msg.replyTo) : undefined;
+    if (asked && !asked.reply) {
+      asked.reply = msg.text;
+      asked.replyAdapter = msg.adapter ?? null;
+    } else {
+      turns.push({ text: '', reply: msg.text, replyAdapter: msg.adapter ?? null });
+    }
+  }
+  return {
+    id: t.id,
+    kind: t.kind,
+    title: t.title,
+    archived: Boolean(t.archivedAt),
+    draft: '',
+    turns,
+    messages: t.messages ?? [],
+  };
+}
+
+function mapThreads(resp: ApiConversationsResponse): Thread[] {
+  return (resp.threads ?? []).map(mapThread);
 }
 
 export class HttpDataSource implements DataSource {
@@ -489,6 +528,10 @@ export class HttpDataSource implements DataSource {
         'epic_not_empty',
         'dependency_cycle',
         'dependency_blocked',
+        'archived_thread',
+        'stale_primary',
+        'coordinator_unavailable',
+        'not_failed',
       ];
       const code: ConflictCode = knownCodes.includes(body.error as ConflictCode)
         ? (body.error as ConflictCode)
@@ -586,9 +629,55 @@ export class HttpDataSource implements DataSource {
     return {
       coordinatorName: resp.coordinator?.name || 'Shorekeeper',
       online: Boolean(resp.coordinator?.online),
+      configured: Boolean(resp.coordinator?.configured),
+      live: Boolean(resp.coordinator?.live),
       primaryId: resp.primaryId || resp.threads?.[0]?.id || 'primary',
       threads: mapThreads(resp),
     };
+  }
+
+  async sendMessage(cmd: SendMessageCommand): Promise<{ messageId: string; thread: Thread }> {
+    const resp = await this.requestJson<{ messageId: string; thread: ApiThread }>(
+      `/api/conversations/${encodeURIComponent(cmd.threadId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey, text: cmd.text }),
+      },
+    );
+    return { messageId: resp.messageId, thread: mapThread(resp.thread) };
+  }
+
+  async newPrimary(cmd: NewPrimaryCommand): Promise<{ primaryId: string }> {
+    return this.requestJson<{ primaryId: string }>('/api/conversations/new', {
+      method: 'POST',
+      body: JSON.stringify({
+        idempotencyKey: cmd.idempotencyKey,
+        expectedPrimaryId: cmd.expectedPrimaryId,
+      }),
+    });
+  }
+
+  async branchThread(cmd: BranchThreadCommand): Promise<Thread> {
+    const resp = await this.requestJson<{ thread: ApiThread }>(
+      `/api/conversations/${encodeURIComponent(cmd.sourceThreadId)}/branch`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          title: cmd.title,
+          ...(cmd.sourceMessageId ? { sourceMessageId: cmd.sourceMessageId } : {}),
+        }),
+      },
+    );
+    return mapThread(resp.thread);
+  }
+
+  async retryMessage(cmd: RetryMessageCommand): Promise<Thread> {
+    const resp = await this.requestJson<{ thread: ApiThread }>(
+      `/api/messages/${encodeURIComponent(cmd.messageId)}/retry`,
+      { method: 'POST', body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey }) },
+    );
+    return mapThread(resp.thread);
   }
 
   async loadDecisions(): Promise<PendingDecision[]> {
@@ -640,6 +729,8 @@ export class HttpDataSource implements DataSource {
 
     data.coordinatorName = conversations.coordinatorName;
     data.online = conversations.online;
+    data.coordinatorConfigured = conversations.configured;
+    data.coordinatorLive = conversations.live;
     data.primary = conversations.primaryId;
     data.threads = conversations.threads.length ? conversations.threads : data.threads;
     data.projects = projects;

@@ -572,7 +572,7 @@ try {
   });
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
-  await page.getByRole('heading', { name: /Good .*Zaroc/ }).waitFor({ state: 'visible', timeout });
+  await page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ }).waitFor({ state: 'visible', timeout });
   await page.getByText('Local API · PostgreSQL ready').waitFor({ state: 'visible', timeout });
   await page.waitForLoadState('networkidle', { timeout }).catch(() => {});
 

@@ -2,9 +2,9 @@
 
 A self-hosted workspace for assigning work to agents and reviewing what they produce. A project can be a repository, a university module, a trip or a design for a 3D printer. You own the priorities and decide what ships.
 
-**Persistent prototype.** The SvelteKit UI uses the Axum API and PostgreSQL for projects, epics, the board, issues, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. The owner signs in with a password; sessions are stored server-side. A real installation starts empty. Agent execution, coordinator chat, forges, remote hosts, schedulers and external accounts are not connected yet.
+**Persistent prototype.** The SvelteKit UI uses the Axum API and PostgreSQL for projects, epics, the board, issues, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. The owner signs in with a password; sessions are stored server-side. A real installation starts empty. Home conversations persist and are delivered to an existing coordinator (Hermes Agent) when one is configured. Agent execution, forges, remote hosts, schedulers and external accounts are not connected yet.
 
-For local development and tests, `tools/dev` runs with deterministic fixtures (`BS_FIXTURES=demo`): example projects, a demo specialist that produces trusted HTML and Markdown outputs without calling a model, and read-only conversation and decision fixtures. Fixture mode also uses a loopback owner stub instead of sign-in (`BS_AUTH_MODE=local_test_stub`). Deployments never enable either; see [deployment](docs/deploy.md).
+For local development and tests, `tools/dev` runs with deterministic fixtures (`BS_FIXTURES=demo`): example projects, a demo specialist that produces trusted HTML and Markdown outputs without calling a model, and fixture conversations and decisions. Set `BS_COORDINATOR=fake` to try sending with a deterministic test coordinator, clearly labelled as not live. Fixture mode also uses a loopback owner stub instead of sign-in (`BS_AUTH_MODE=local_test_stub`). Deployments never enable either; see [deployment](docs/deploy.md).
 
 The standalone demo and `?demo=1` use a separate browser-storage simulation. They illustrate later features as well as the first prototype; they are not connected to the database.
 
@@ -34,7 +34,7 @@ In development, the API uses a loopback owner stub. Keep the web server and API 
 
 With `tools/dev` (fixture mode):
 
-- Home shows recent artifacts and read-only conversation/decision fixtures. Shorekeeper is offline; manual board and review actions remain usable.
+- Home shows recent artifacts and fixture conversations and decisions. Without `BS_COORDINATOR`, Shorekeeper is not connected and the composer is disabled; manual board and review actions remain usable.
 - Open Atlas, expand **1/2 subissues**, and filter by Blocked. The matching child stays visible in its parent's column.
 - Create an issue, set its priority, authorize it into Todo, and assign **Demo specialist** to start a fixture run. Refresh the browser while it runs; the issue eventually enters In review.
 - Open WEB-1, inspect Dashboard v1, and request changes with “Narrow the sidebar.” Reopen after the run finishes and compare v2 with v1. The original feedback and both retained revisions remain available.

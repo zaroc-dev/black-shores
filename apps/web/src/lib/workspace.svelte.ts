@@ -7,6 +7,8 @@ import {
   type Issue,
   type Project,
   type Stage,
+  type Thread,
+  type Turn,
   type WorkspaceData,
 } from './fixtures';
 import { apiMoveAction, boardMove } from './boardMoves';
@@ -15,6 +17,7 @@ import {
   DataSourceError,
   ValidationError,
   newIdempotencyKey,
+  type ConversationsSnapshot,
   type DataSource,
   type ReviewVerdict,
 } from './dataSource';
@@ -151,6 +154,7 @@ export class Workspace {
     this.destroyed = true;
     clearTimeout(this.lastTimer);
     this.stopPolling();
+    clearInterval(this.conversationTimer);
   }
 
   async init() {
@@ -219,6 +223,7 @@ export class Workspace {
       if (pending.fulfilled?.(next)) this.pendingIntents.delete(slot);
     }
 
+    this.keepDrafts(next.threads);
     this.data = next;
     this.loaded = true;
     this.loadError = '';
@@ -239,6 +244,7 @@ export class Workspace {
 
     await this.fetchActiveRuns();
     this.syncPolling();
+    this.syncConversationPolling();
   }
 
   private async fetchActiveRuns() {
@@ -1096,6 +1102,10 @@ export class Workspace {
   }
 
   send() {
+    if (this.isHttp) {
+      void this.sendHttp();
+      return;
+    }
     const t = this.chat,
       text = t.draft.trim();
     if (!text || t.archived || !this.data.online) return;
@@ -1133,5 +1143,191 @@ export class Workspace {
     t.turns.push({ text, reply });
     t.draft = '';
     this.go('Conversation', t.id);
+  }
+
+  // ── Persistent conversations (API) ─────────────────────────────────────────────
+
+  /** Owner name from the session; the browser demo uses its sample owner. */
+  ownerName = $state('');
+  sending = $state(false);
+  private conversationTimer: ReturnType<typeof setInterval> | undefined;
+  private conversationPolling = false;
+  /** Unconfirmed conversation commands by slot, so a retry after a lost response replays. */
+  private conversationIntents = new Map<string, { body: string; key: string }>();
+
+  private intentKey(slot: string, body: string) {
+    const prev = this.conversationIntents.get(slot);
+    const key = prev && prev.body === body ? prev.key : newIdempotencyKey();
+    this.conversationIntents.set(slot, { body, key });
+    return key;
+  }
+
+  /** Whether a failure leaves the outcome unknown, so the same command must be retried. */
+  private outcomeUnknown(err: unknown) {
+    return (
+      err instanceof DataSourceError &&
+      !(err instanceof ConflictError) &&
+      !(err instanceof ValidationError) &&
+      err.status !== 401
+    );
+  }
+
+  private keepDrafts(threads: Thread[]) {
+    const drafts = new Map(this.data.threads.map((t) => [t.id, t.draft]));
+    for (const t of threads) t.draft = drafts.get(t.id) ?? t.draft;
+  }
+
+  private putThread(thread: Thread, draft?: string) {
+    const index = this.data.threads.findIndex((t) => t.id === thread.id);
+    thread.draft = draft ?? (index >= 0 ? this.data.threads[index].draft : '');
+    if (index >= 0) this.data.threads[index] = thread;
+    else this.data.threads.unshift(thread);
+  }
+
+  private applyConversations(snapshot: ConversationsSnapshot) {
+    this.keepDrafts(snapshot.threads);
+    this.data.threads = snapshot.threads;
+    this.data.primary = snapshot.primaryId;
+    this.data.online = snapshot.online;
+    this.data.coordinatorName = snapshot.coordinatorName;
+    this.data.coordinatorConfigured = snapshot.configured;
+    this.data.coordinatorLive = snapshot.live;
+  }
+
+  async reloadConversations() {
+    if (!this.isHttp) return;
+    this.applyConversations(await this.source.loadConversations());
+    this.syncConversationPolling();
+  }
+
+  /** Poll while any message waits for delivery or a reply; stop once all have settled. */
+  private syncConversationPolling() {
+    if (!this.isHttp || this.destroyed) return;
+    const waiting = this.data.threads.some((t) =>
+      t.turns.some((turn) => turn.state === 'queued' || turn.state === 'delivering'),
+    );
+    if (waiting && !this.conversationTimer) {
+      this.conversationTimer = setInterval(async () => {
+        if (this.conversationPolling) return;
+        this.conversationPolling = true;
+        try {
+          await this.reloadConversations();
+        } catch {
+          // Transient; the next tick retries.
+        } finally {
+          this.conversationPolling = false;
+        }
+      }, 1500);
+    } else if (!waiting && this.conversationTimer) {
+      clearInterval(this.conversationTimer);
+      this.conversationTimer = undefined;
+    }
+  }
+
+  private conversationError(err: unknown) {
+    const message = err instanceof Error ? err.message : 'The message could not be sent.';
+    this.toast(
+      this.outcomeUnknown(err) ? message + ' Send again to retry; it will not be duplicated.' : message,
+    );
+  }
+
+  private async sendHttp() {
+    const t = this.chat,
+      text = t.draft.trim();
+    if (!text || t.archived || this.sending || !this.source.sendMessage) return;
+    if (text === '/new') return this.resetPrimary();
+    if (!this.data.coordinatorConfigured) {
+      this.toast(
+        `${this.data.coordinatorName || 'The coordinator'} is not connected. Your draft is kept.`,
+      );
+      return;
+    }
+    const slot = 'send ' + t.id;
+    const key = this.intentKey(slot, text);
+    this.sending = true;
+    try {
+      const res = await this.source.sendMessage({ threadId: t.id, text, idempotencyKey: key });
+      this.conversationIntents.delete(slot);
+      this.putThread(res.thread, '');
+      this.go('Conversation', t.id);
+      this.syncConversationPolling();
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+      if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  /** `/new` from Home: archive the primary conversation and start a fresh one. */
+  private async resetPrimary() {
+    const t = this.chat;
+    if (t.id !== this.data.primary) {
+      this.toast('Return Home to reset the primary conversation.');
+      return;
+    }
+    if (!this.source.newPrimary) return;
+    const slot = 'new ' + t.id;
+    const key = this.intentKey(slot, t.id);
+    this.sending = true;
+    try {
+      await this.source.newPrimary({ expectedPrimaryId: t.id, idempotencyKey: key });
+      this.conversationIntents.delete(slot);
+      t.draft = '';
+      await this.reloadConversations();
+      this.conversation = '';
+      this.go('Home');
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+      if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  /** Continue a turn in a dedicated thread that starts with the history up to it. */
+  async continueInThread(turn: Turn) {
+    const title = (turn.text || turn.reply).trim().slice(0, 40) || 'Follow-up';
+    if (!this.isHttp || !this.source.branchThread) {
+      const t = this.newThread(title);
+      t.turns.push({ ...turn });
+      this.go('Conversation', t.id);
+      return;
+    }
+    const source = this.chat;
+    const slot = 'branch ' + source.id + ' ' + (turn.id ?? '');
+    const key = this.intentKey(slot, title);
+    try {
+      const thread = await this.source.branchThread({
+        sourceThreadId: source.id,
+        sourceMessageId: turn.id,
+        title,
+        idempotencyKey: key,
+      });
+      this.conversationIntents.delete(slot);
+      this.putThread(thread, '');
+      this.go('Conversation', thread.id);
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+    }
+  }
+
+  async retryMessage(turn: Turn) {
+    if (!turn.id || !this.source.retryMessage) return;
+    const slot = 'retry ' + turn.id;
+    const key = this.intentKey(slot, turn.id);
+    try {
+      const thread = await this.source.retryMessage({ messageId: turn.id, idempotencyKey: key });
+      this.conversationIntents.delete(slot);
+      this.putThread(thread);
+      this.syncConversationPolling();
+    } catch (err) {
+      if (!this.outcomeUnknown(err)) this.conversationIntents.delete(slot);
+      this.conversationError(err);
+      if (err instanceof ConflictError) await this.reloadConversations().catch(() => {});
+    }
   }
 }

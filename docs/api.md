@@ -159,7 +159,27 @@ Review verdicts are `feedback` (comment only), `reject`, `request_changes` and `
 
 ## Home conversations and decisions
 
-Without fixtures, `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":null,"threads":[]}` and `GET /api/decisions` returns `{"decisions":[]}`. With `BS_FIXTURES=demo`:
+Conversations persist in PostgreSQL. `GET /api/conversations` returns the coordinator status, the active primary thread and every thread, newest first, archived ones last:
 
-- `GET /api/conversations` returns `{"coordinator":{"name":"Shorekeeper","online":false},"primaryId":"primary","threads":[{"id":"primary","kind":"primary","title":"Home","messages":[{"role":"owner","text":"What is pending?"}]}]}`. Dedicated threads have kind `dedicated`. Roles are `owner` and `coordinator`.
-- `GET /api/decisions` returns `{"decisions":[{"id":"d1","threadId":"layout","iteration":1,"issueKey":"WEB-1","action":"Review layout","consequence":"Use the compact layout"}]}`. These two endpoints are read-only synthetic context. Use the global feed for recent artifacts.
+```json
+{"coordinator":{"name":"Shorekeeper","configured":true,"adapter":"hermes","live":true,"online":true},
+ "primaryId":"t1",
+ "threads":[{"id":"t1","kind":"primary","title":"Home","archivedAt":null,"createdAt":"…","sourceThreadId":null,
+   "messages":[{"id":"m1","seq":1,"role":"owner","text":"What is blocked?","state":"delivered","error":null,"replyTo":null,"adapter":null,"createdAt":"…"},
+               {"id":"m2","seq":2,"role":"coordinator","text":"…","state":"received","error":null,"replyTo":"m1","adapter":"hermes","createdAt":"…"}]}]}
+```
+
+`live` is true only for a real coordinator adapter; replies from the test adapter carry `adapter: "fake"` and fixture transcripts `adapter: "fixture"`. Owner messages move from `queued` to `delivering` to `delivered` or `failed` (with `error`). While the coordinator is unreachable a message stays `queued` with the reason in `error` and is retried; after 30 minutes, or two hours without a reply, it fails. A reply has `replyTo` set to the message that asked and always stays in that thread, even after `/new`.
+
+| Route | Body | Result |
+| --- | --- | --- |
+| `POST /api/conversations/{threadId}/messages` | `{"idempotencyKey":"k","text":"…"}` | `{"messageId":"m","thread":{…}}`. Only queues the message; no network call happens in the request. `409 archived_thread`, `409 coordinator_unavailable` when no adapter is configured, `400 invalid_input` for blank text or more than 20,000 characters |
+| `POST /api/conversations/new` | `{"idempotencyKey":"k","expectedPrimaryId":"t1"}` | `{"primaryId":"t2","archivedId":"t1","thread":{…}}`. Archives the primary thread (titled after its first message) and opens a new one with a fresh provider session. Invokes no model. `409 stale_primary` with `currentPrimaryId` |
+| `POST /api/conversations/{threadId}/branch` | `{"idempotencyKey":"k","title":"…","sourceMessageId":"m"}` | `{"thread":{…}}`. A dedicated thread; its first provider turn receives the source thread's history up to the source message |
+| `POST /api/messages/{messageId}/retry` | `{"idempotencyKey":"k"}` | `{"thread":{…}}`. Requeues a failed owner message under a new provider idempotency key. `409 not_failed` |
+
+All four use the command receipt rules above: an exact retry replays, a changed body under the same key returns `409 idempotency_conflict`.
+
+The server delivers queued messages one at a time per thread. The Hermes adapter calls `POST /v1/runs` with the thread's provider session as `session_id` and `Idempotency-Key: <messageId>:<generation>`, so a resubmission after a crash returns the original run instead of running twice, then polls `GET /v1/runs/{id}`.
+
+`GET /api/decisions` returns `{"decisions":[]}` without fixtures. With `BS_FIXTURES=demo` it returns the fixture decisions, and conversations start with two fixture threads.

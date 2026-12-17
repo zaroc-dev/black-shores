@@ -34,8 +34,11 @@
   import Directory from './Directory.svelte';
   import Editor from './Editor.svelte';
 
-  let { source }: { source?: DataSource } = $props();
+  let { source, ownerName = '' }: { source?: DataSource; ownerName?: string } = $props();
   const ui = new Workspace(untrack(() => source));
+  $effect(() => {
+    ui.ownerName = ownerName;
+  });
   let loaded = $state(false);
   let dialog: HTMLDialogElement;
   let query = $state('');

@@ -41,7 +41,7 @@
 </script>
 
 {#if entered}
-  <App {source} />
+  <App {source} ownerName={session?.actor?.name ?? ''} />
   {#if expired}<AuthScreen setupRequired={false} overlay onSignedIn={probe} />{/if}
 {:else if session && !session.authenticated}
   <AuthScreen setupRequired={session.setupRequired} onSignedIn={probe} />

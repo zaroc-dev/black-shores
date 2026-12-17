@@ -46,7 +46,9 @@ test.describe.serial('slice 1 exit test against real local API', () => {
     page,
   }) => {
     await page.goto(harness.baseUrl);
-    await expect(page.getByRole('heading', { name: /Good .*Zaroc/ })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /^Good (morning|afternoon|evening), Owner/ }),
+    ).toBeVisible();
     await expect(page.getByText('Local API · PostgreSQL ready')).toBeVisible();
     // Coordinator offline per fixture, manual navigation remains usable.
     await expect(page.getByLabel('Message Shorekeeper')).toBeDisabled();
