@@ -51,20 +51,26 @@ function createWebProxy(os: HarnessOs, apiOrigin: () => string): Server {
         const chunks: Buffer[] = [];
         for await (const chunk of req) chunks.push(Buffer.from(chunk));
         const body = chunks.length ? Buffer.concat(chunks) : undefined;
+        // Like a same-origin reverse proxy passing Host through: this site's own Origin maps
+        // to the API host, any other Origin is forwarded unchanged and rejected upstream.
+        const own = `http://${req.headers.host}`;
+        const origin = req.headers.origin ? String(req.headers.origin) : undefined;
+        const forwarded: Record<string, string> = {};
+        for (const name of ['content-type', 'accept', 'cookie', 'x-requested-with', 'user-agent']) {
+          if (req.headers[name]) forwarded[name] = String(req.headers[name]);
+        }
+        if (origin) forwarded.origin = origin === own ? apiOrigin() : origin;
         const upstream = await os.fetch(apiOrigin() + reqUrl.pathname + reqUrl.search, {
           method: req.method,
-          headers: {
-            ...(req.headers['content-type']
-              ? { 'content-type': String(req.headers['content-type']) }
-              : {}),
-            ...(req.headers.accept ? { accept: String(req.headers.accept) } : {}),
-          },
+          headers: forwarded,
           body: req.method && ['GET', 'HEAD'].includes(req.method) ? undefined : body,
         });
-        const headers: Record<string, string> = {};
+        const headers: Record<string, string | string[]> = {};
         upstream.headers.forEach((value, key) => {
-          if (key.toLowerCase() !== 'transfer-encoding') headers[key] = value;
+          if (!['transfer-encoding', 'set-cookie'].includes(key.toLowerCase())) headers[key] = value;
         });
+        const cookies = upstream.headers.getSetCookie?.() ?? [];
+        if (cookies.length) headers['set-cookie'] = cookies;
         res.writeHead(upstream.status, headers);
         const buf = Buffer.from(await upstream.arrayBuffer());
         res.end(buf);
@@ -212,7 +218,15 @@ function childEnv(inherited: NodeJS.ProcessEnv, root: string, extra: NodeJS.Proc
     env[key] = env[key.toLowerCase()] = LOCAL_ONLY_PROXY;
   }
   env.NO_PROXY = env.no_proxy = NO_PROXY;
-  return { ...env, BS_STATE_DIR: root, BS_SOCKET: root, PGDATA: join(root, 'pg'), ...extra };
+  return {
+    ...env,
+    BS_STATE_DIR: root,
+    BS_SOCKET: root,
+    PGDATA: join(root, 'pg'),
+    BS_FIXTURES: 'demo',
+    BS_AUTH_MODE: 'local_test_stub',
+    ...extra,
+  };
 }
 
 function errorList(error: unknown): unknown[] {
@@ -307,9 +321,26 @@ export class Harness {
     );
   }
 
+  /** Extra API environment, e.g. required authentication without fixtures. */
+  apiEnv: NodeJS.ProcessEnv = {};
+
+  /** Runs an operator subcommand of the API binary against this harness database. */
+  cli(args: string[], input?: string): string {
+    return String(
+      this.os.execFileSync(serverBin, args, {
+        cwd: repoRoot,
+        env: childEnv(this.os.env, this.root, this.apiEnv),
+        input,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 30_000,
+      }),
+    ).trim();
+  }
+
   async startApi() {
     // Proxies point nowhere so the API cannot reach external providers.
     const env = childEnv(this.os.env, this.root, {
+      ...this.apiEnv,
       BS_ADDR: this.apiOrigin.slice('http://'.length),
     });
     const proc = this.os.spawn(serverBin, [], { cwd: repoRoot, env, stdio: 'pipe' });

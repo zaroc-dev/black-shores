@@ -1,3 +1,4 @@
+import { CSRF_HEADERS, UNAUTHENTICATED_EVENT } from './auth';
 import {
   ConflictError,
   DataSourceError,
@@ -426,8 +427,10 @@ export class HttpDataSource implements DataSource {
     try {
       response = await fetch(path, {
         ...init,
+        credentials: 'same-origin',
         headers: {
           Accept: 'application/json',
+          ...CSRF_HEADERS,
           ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
           ...(init?.headers ?? {}),
         },
@@ -459,6 +462,16 @@ export class HttpDataSource implements DataSource {
       body = (await response.json()) as ApiErrorBody;
     } catch {
       // Non-JSON error response
+    }
+
+    if (response.status === 401) {
+      // The gate shows sign-in; the original command stays retained for an explicit retry.
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event(UNAUTHENTICATED_EVENT));
+      throw new DataSourceError(
+        'Your session ended. Sign in again, then retry. Nothing was saved.',
+        401,
+        'unauthenticated',
+      );
     }
 
     if (response.status === 409) {
@@ -556,7 +569,10 @@ export class HttpDataSource implements DataSource {
   async loadRevisionFileText(url: string): Promise<string> {
     const cached = this.fileCache.get(url);
     if (cached !== undefined) return cached;
-    const res = await fetch(url);
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (res.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(UNAUTHENTICATED_EVENT));
+    }
     if (!res.ok) {
       throw new DataSourceError(`Failed to load revision file (${res.status})`, res.status);
     }

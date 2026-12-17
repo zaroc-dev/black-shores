@@ -1,6 +1,6 @@
 # Working in Black Shores
 
-Read [the brief](docs/product.md), [decision register](docs/adr/README.md) and [build plan](docs/build-plan.md) before changing architecture or starting a slice. Follow the relevant feature spec and its acceptance scenarios. The repository contains a persistent local prototype with a PostgreSQL-backed API and a separate browser-storage demo. Runs use deterministic fixtures, not real agent providers; coordinator conversations and decisions are read-only fixtures. A request to refine the design does not authorize implementation.
+Read [the brief](docs/product.md), [decision register](docs/adr/README.md) and [build plan](docs/build-plan.md) before changing architecture or starting a slice. Follow the relevant feature spec and its acceptance scenarios. The repository contains a persistent prototype with a PostgreSQL-backed API, owner sign-in and a separate browser-storage demo. Development and tests use deterministic fixtures (`BS_FIXTURES=demo`), not real agent providers; deployments start empty and never load fixtures. A request to refine the design does not authorize implementation.
 
 ## Decision discipline
 

@@ -98,7 +98,7 @@ async fn concurrent_start_and_restart() -> Result<()> {
         db.query("SELECT version FROM schema_migrations", &[])
             .await?
             .len(),
-        5
+        6
     );
     assert_eq!(
         get("projects").await["projects"].as_array().unwrap().len(),
@@ -476,10 +476,10 @@ pub(crate) async fn fresh_empty_workspace_db(
         .await?;
     tx.commit().await?;
 
-    // Readiness must stay unavailable until newest migration 5 is applied.
+    // Readiness must stay unavailable until newest migration 6 is applied.
     assert_eq!(ready().await.0, StatusCode::SERVICE_UNAVAILABLE);
 
-    // Apply production migrations 003, 004, and 005 against the empty workspace.
+    // Apply production migrations 003 to 006 against the empty workspace.
     migrate().await?;
     Ok(guard)
 }
@@ -520,7 +520,7 @@ async fn pc02a_01_migration_policy_and_project_dto() -> Result<()> {
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
 
     let web = get("projects/WEB").await;
     assert_eq!(web["key"], "WEB");
@@ -1379,6 +1379,7 @@ async fn pc02a_06_archive_guards_and_active_run() -> Result<()> {
     )
     .await?;
     let finished = commands::submit(
+        "specialist",
         "finish",
         shop_issue_id,
         json!({

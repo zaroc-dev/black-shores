@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changePassword, logout } from './auth';
   import {
     Plus,
     Pin,
@@ -35,6 +36,9 @@
     model = $state('Codex'),
     env = $state('Web shell');
   const agent = $derived(data.agents[index]);
+  let currentPassword = $state(''),
+    newPassword = $state(''),
+    accountMessage = $state('');
   const infra = [
     {
       view: 'Workers',
@@ -423,9 +427,9 @@
             </button>{:else}<small>No runs yet.</small>{/each}
         </div>
       {/if}
-    {:else}<p>No automations configured in slice 1.</p>{/each}
+    {:else}<p>No automations configured yet.</p>{/each}
   {:else if view === 'Credentials'}
-    <p>Sample bindings only. No secret values are stored.</p>
+    {#if !ui.isHttp}<p>Sample bindings only. No secret values are stored.</p>{/if}
     {#each data.bindings as b}<div class="line">
         <KeyRound /><span><strong>{b.name}</strong><small>{b.detail}</small></span><button
           class="secondary push"
@@ -446,9 +450,59 @@
       <h3>{ui.isHttp ? 'Local API · ' + ui.ready : 'Local prototype · ' + ui.ready}</h3>
       {#if ui.isHttp}
         <p>
-          Connected to the local Black Shores API backed by PostgreSQL. All provider connections are
-          disabled; fixture runs stay strictly local.
+          Connected to the Black Shores API backed by PostgreSQL. Agent runtimes and external
+          integrations are not connected yet.
         </p>
+        <h2>Account</h2>
+        <form
+          class="stack"
+          onsubmit={async (e) => {
+            e.preventDefault();
+            accountMessage = '';
+            try {
+              await changePassword(currentPassword, newPassword);
+              currentPassword = newPassword = '';
+              accountMessage = 'Password changed. Other sessions were signed out.';
+            } catch (err) {
+              accountMessage = err instanceof Error ? err.message : 'Password change failed.';
+            }
+          }}
+        >
+          <label>
+            Current password<input
+              type="password"
+              required
+              autocomplete="current-password"
+              bind:value={currentPassword}
+            />
+          </label>
+          <label>
+            New password<input
+              type="password"
+              required
+              minlength="12"
+              autocomplete="new-password"
+              bind:value={newPassword}
+            />
+          </label>
+          {#if accountMessage}<p role="status">{accountMessage}</p>{/if}
+          <div class="row">
+            <button class="secondary" type="submit">Change password</button>
+            <button
+              class="danger"
+              type="button"
+              onclick={async () => {
+                try {
+                  await logout();
+                } finally {
+                  location.reload();
+                }
+              }}
+            >
+              Sign out
+            </button>
+          </div>
+        </form>
       {:else}
         <p>
           Sample agents, decisions and project data live in this browser. Only the development API
@@ -470,6 +524,14 @@
         {:else}<button class="danger" onclick={() => (confirm = true)}>Reset prototype</button>{/if}
       {/if}
     </div>
+  {:else if ui.isHttp}
+    <p class="panel">
+      {view === 'Workers'
+        ? 'No workers are registered. Running agents on your own machines is not available yet.'
+        : view === 'Environments'
+          ? 'No project environments are configured yet.'
+          : 'No forge or messaging integrations are connected yet.'}
+    </p>
   {:else}
     {#each infra.filter((s) => s.view === view) as group}
       <p>Local simulation · No external connections</p>
@@ -509,7 +571,7 @@
           {s.status === 'Active' ? 'Disable' : 'Enable'}
         </button>{/if}
     </details>
-  {:else}<p>No skills configured in slice 1.</p>{/each}
+  {:else}<p>No skills configured yet.</p>{/each}
 {/snippet}
 
 <style>

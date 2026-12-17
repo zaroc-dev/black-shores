@@ -82,14 +82,14 @@ pub(crate) fn check_version(actual: i32, expected: i64) -> Result<()> {
 
 // One owner and one workspace. Serialize receipt lookup, issue changes, sibling
 // positioning and worker submissions on this row, including across processes.
-pub async fn submit(op: &str, target: &str, mut body: Value) -> Result<Value> {
+pub async fn submit(actor: &str, op: &str, target: &str, mut body: Value) -> Result<Value> {
+    // Only the deterministic fixture worker finishes runs; every public command is the
+    // owner's. The caller derives the actor from authenticated context.
+    if (op == "finish") != (actor == "specialist") || !matches!(actor, "owner" | "specialist") {
+        return Err(forbidden());
+    }
     let mut client = database().await?;
     let tx = client.transaction().await?;
-    let actor = if op == "finish" {
-        "specialist"
-    } else {
-        "owner"
-    };
     tx.query_opt(
         "SELECT
             FROM actor a

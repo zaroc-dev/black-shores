@@ -1,5 +1,6 @@
 <script lang="ts">
   import App from '../lib/App.svelte';
+  import AuthGate from '../lib/AuthGate.svelte';
   import { createHttpDataSource } from '../lib/httpDataSource';
   import { createLocalDataSource } from '../lib/localDataSource';
 
@@ -8,4 +9,4 @@
   const source = localDemo ? createLocalDataSource() : createHttpDataSource();
 </script>
 
-<App {source} />
+{#if localDemo}<App {source} />{:else}<AuthGate {source} />{/if}

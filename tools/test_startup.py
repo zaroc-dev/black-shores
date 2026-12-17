@@ -128,6 +128,8 @@ def isolated_env(state_dir: Path, **extra: str) -> dict[str, str]:
     env.update(
         {
             "BS_STATE_DIR": str(state_dir),
+            "BS_FIXTURES": "demo",
+            "BS_AUTH_MODE": "local_test_stub",
             "HTTP_PROXY": "http://127.0.0.1:1",
             "HTTPS_PROXY": "http://127.0.0.1:1",
             "ALL_PROXY": "http://127.0.0.1:1",
