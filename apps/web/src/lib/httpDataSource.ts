@@ -18,9 +18,13 @@ import {
   type CreateProjectCommand,
   type DataSource,
   type DeleteEpicCommand,
+  type EventsPage,
   type ProjectLifecycleCommand,
   type PromoteAgentProfileCommand,
   type RequestAgentCommand,
+  type ResolveDecisionCommand,
+  type RevokeDecisionCommand,
+  type SendIssueMessageCommand,
   type SetDependenciesCommand,
   type SetIssueEpicCommand,
   type ToggleAgentProfileCommand,
@@ -29,6 +33,7 @@ import {
   type UpdateEpicCommand,
   type UpdateProfileDefinitionCommand,
   type UpdateProjectCommand,
+  type UpdateProjectPolicyCommand,
   type MoveIssueCommand,
   type SetPriorityCommand,
   type SubmitReviewCommand,
@@ -45,9 +50,11 @@ import {
   type AgentProfileVersion,
   type Epic,
   type Issue,
+  type PeerMessage,
   type PendingDecision,
   type ProfileDefinition,
   type Project,
+  type ProjectPolicy,
   type Revision,
   type RevisionFile,
   type RevisionReview,
@@ -70,6 +77,7 @@ type ApiProject = {
   version: number;
   description?: string;
   archivedAt?: string | null;
+  policy?: ProjectPolicy;
 };
 
 type ApiEpic = {
@@ -203,15 +211,40 @@ type ApiConversationsResponse = {
   threads: ApiThread[];
 };
 
+type ApiDecision = {
+  id: string;
+  key?: string;
+  issueKey?: string;
+  issueId?: string | null;
+  scopeId?: string | null;
+  projectKey?: string;
+  context?: string;
+  action: string;
+  title?: string;
+  message?: string;
+  outcome?: string;
+  consequence?: string;
+  targetDigest?: string;
+  targetSummary?: string;
+  requestedBy?: string;
+  threadId?: string;
+  iteration?: number;
+  policyVersion?: number;
+  status?: 'pending' | 'approved' | 'declined' | 'revoked' | 'expired';
+  resolved?: string | null;
+  resolvedBy?: string | null;
+  resolvedSurface?: 'web' | 'discord' | 'mcp' | 'api' | null;
+  resolutionNote?: string;
+  version?: number;
+  expiresAt?: string | null;
+  createdAt?: string;
+  resolvedAt?: string | null;
+  revokedAt?: string | null;
+  readOnly?: boolean;
+};
+
 type ApiDecisionsResponse = {
-  decisions: {
-    id: string;
-    threadId: string;
-    iteration: number;
-    issueKey: string;
-    action: string;
-    consequence: string;
-  }[];
+  decisions: ApiDecision[];
 };
 
 type ApiErrorBody = {
@@ -220,6 +253,7 @@ type ApiErrorBody = {
   currentVersion?: number;
   revisionId?: string;
   currentRevisionId?: string;
+  resolvedSurface?: string;
 };
 
 const statusFromApi: Record<ApiStatus, Stage> = {
@@ -331,9 +365,56 @@ function conflictMessage(code: ConflictCode, body: ApiErrorBody): string {
       return 'This agent is already enabled.';
     case 'temporary_scope_mismatch':
       return 'This temporary specialist is scoped to a different issue. Promote it to a named profile before assigning elsewhere.';
+    case 'already_resolved':
+      return body.resolvedSurface
+        ? `This decision was already resolved on ${body.resolvedSurface}. Refreshed to the latest state.`
+        : 'This decision was already resolved elsewhere. Refreshed to the latest state.';
+    case 'stale_target_digest':
+      return 'The target commit or artifact digest changed since this request was opened. Refreshed to the latest state.';
+    case 'decision_expired':
+      return 'This decision request expired before it was resolved.';
+    case 'decision_not_approved':
+      return 'This action requires an approved decision before execution.';
+    case 'roster_threshold_unmet':
+      return 'Lead delegation requires at least two active specialists on the roster.';
     default:
       return body.message || 'Conflict with current server state. Refreshed to the latest state.';
   }
+}
+
+function mapDecision(d: ApiDecision): PendingDecision {
+  const key = d.key ?? d.issueKey ?? d.projectKey ?? d.id;
+  const projectKey = d.projectKey ?? key.split('-')[0];
+  const isFixture = d.readOnly === true || (d.readOnly === undefined && !d.targetDigest);
+  return {
+    id: d.id,
+    key,
+    issueId: d.issueId ?? null,
+    scopeId: d.scopeId ?? null,
+    projectKey,
+    action: d.action,
+    targetDigest: d.targetDigest,
+    targetSummary: d.targetSummary,
+    requestedBy: d.requestedBy,
+    threadId: d.threadId ?? '',
+    title: d.title || d.targetSummary || d.action,
+    context: d.context || projectKey,
+    message: d.message || d.targetSummary || d.consequence || '',
+    iteration: d.iteration ?? 1,
+    outcome: d.outcome || d.consequence || '',
+    resolved: d.resolved ?? '',
+    status: d.status ?? (d.resolved ? 'approved' : 'pending'),
+    resolvedBy: d.resolvedBy ?? null,
+    resolvedSurface: d.resolvedSurface ?? null,
+    resolutionNote: d.resolutionNote ?? '',
+    policyVersion: d.policyVersion,
+    version: d.version ?? 1,
+    expiresAt: d.expiresAt ?? null,
+    createdAt: d.createdAt,
+    resolvedAt: d.resolvedAt ?? null,
+    revokedAt: d.revokedAt ?? null,
+    readOnly: isFixture,
+  };
 }
 
 function mapEpic(e: ApiEpic): Epic {
@@ -354,6 +435,7 @@ function mapProject(p: ApiProject, epics: ApiEpic[] = []): Project {
     about: p.description ?? '',
     epics: [...epics].sort((a, b) => a.position - b.position).map(mapEpic),
     archivedAt: p.archivedAt ?? null,
+    policy: p.policy,
     intake: false,
     mentions: false,
     delivery: 'Manual review',
@@ -632,6 +714,11 @@ export class HttpDataSource implements DataSource {
         'already_disabled',
         'already_enabled',
         'temporary_scope_mismatch',
+        'already_resolved',
+        'stale_target_digest',
+        'decision_expired',
+        'decision_not_approved',
+        'roster_threshold_unmet',
       ];
       const code: ConflictCode = knownCodes.includes(body.error as ConflictCode)
         ? (body.error as ConflictCode)
@@ -906,20 +993,93 @@ export class HttpDataSource implements DataSource {
     );
   }
 
+  async updateProjectPolicy(cmd: UpdateProjectPolicyCommand): Promise<Project> {
+    const resp = await this.requestJson<{ project: ApiProject }>(
+      `/api/projects/${encodeURIComponent(cmd.projectKey)}/policy`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          rules: cmd.rules,
+        }),
+      },
+    );
+    return mapProject(resp.project);
+  }
+
+  async resolveDecision(cmd: ResolveDecisionCommand): Promise<PendingDecision> {
+    const resp = await this.requestJson<{ decision: ApiDecision }>(
+      `/api/decisions/${encodeURIComponent(cmd.decisionId)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          choice: cmd.choice,
+          targetDigest: cmd.targetDigest,
+          surface: cmd.surface ?? 'web',
+          ...(cmd.note ? { note: cmd.note } : {}),
+        }),
+      },
+    );
+    return mapDecision(resp.decision);
+  }
+
+  async revokeDecision(cmd: RevokeDecisionCommand): Promise<PendingDecision> {
+    const resp = await this.requestJson<{ decision: ApiDecision }>(
+      `/api/decisions/${encodeURIComponent(cmd.decisionId)}/revoke`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          expectedVersion: cmd.expectedVersion,
+          ...(cmd.reason ? { reason: cmd.reason } : {}),
+        }),
+      },
+    );
+    return mapDecision(resp.decision);
+  }
+
+  async loadEvents(
+    opts: { cursor?: number; limit?: number; projectKey?: string; issueId?: string } = {},
+  ): Promise<EventsPage> {
+    const params = new URLSearchParams();
+    if (opts.cursor !== undefined) params.set('cursor', String(opts.cursor));
+    if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts.projectKey) params.set('projectKey', opts.projectKey);
+    if (opts.issueId) params.set('issueId', opts.issueId);
+    const qs = params.toString();
+    return this.requestJson<EventsPage>(qs ? `/api/events?${qs}` : '/api/events');
+  }
+
+  async loadIssueMessages(issueId: string): Promise<PeerMessage[]> {
+    const resp = await this.requestJson<{ messages: PeerMessage[] }>(
+      `/api/issues/${encodeURIComponent(issueId)}/messages`,
+    );
+    return resp.messages ?? [];
+  }
+
+  async sendIssueMessage(cmd: SendIssueMessageCommand): Promise<PeerMessage> {
+    const resp = await this.requestJson<{ message: PeerMessage }>(
+      `/api/issues/${encodeURIComponent(cmd.issueId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          idempotencyKey: cmd.idempotencyKey,
+          recipientActorId: cmd.recipientActorId,
+          body: cmd.body,
+          ...(cmd.replyToId ? { replyToId: cmd.replyToId } : {}),
+          ...(cmd.artifactRef ? { artifactRef: cmd.artifactRef } : {}),
+        }),
+      },
+    );
+    return resp.message;
+  }
+
   async loadDecisions(): Promise<PendingDecision[]> {
     const resp = await this.requestJson<ApiDecisionsResponse>('/api/decisions');
-    return (resp.decisions ?? []).map((d) => ({
-      id: d.id,
-      key: d.issueKey,
-      threadId: d.threadId,
-      title: d.action,
-      context: d.issueKey.split('-')[0],
-      message: d.consequence,
-      iteration: d.iteration,
-      outcome: d.consequence,
-      resolved: '',
-      readOnly: true,
-    }));
+    return (resp.decisions ?? []).map(mapDecision);
   }
 
   async loadWorkspace(): Promise<WorkspaceData> {

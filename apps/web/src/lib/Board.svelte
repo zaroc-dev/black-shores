@@ -13,7 +13,8 @@
   import Check from '@lucide/svelte/icons/check';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { priorities, stages, type Issue, type Stage } from './fixtures';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+  import { priorities, stages, type Issue, type PolicyEffect, type Stage } from './fixtures';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
@@ -36,6 +37,48 @@
   import Notice from '#lib/components/Notice.svelte';
   import { cn } from '#lib/utils.ts';
   import { page, pageTitle } from './styles.ts';
+
+  const policyRuleMeta: { key: string; label: string; hint: string }[] = [
+    { key: 'propose_issue', label: 'Propose issues', hint: 'Draft backlog proposals.' },
+    {
+      key: 'start_self_proposed',
+      label: 'Start self-proposed work',
+      hint: 'Begin work on self-proposed issues.',
+    },
+    { key: 'run_authorized', label: 'Run authorized work', hint: 'Execute assigned authorized issues.' },
+    {
+      key: 'create_agent',
+      label: 'Create specialist identities',
+      hint: 'Coordinator-only; specialists never escalate.',
+    },
+    { key: 'change_lead_roster', label: 'Change lead roster', hint: 'Coordinator-only roster updates.' },
+    {
+      key: 'message_specialist',
+      label: 'Direct specialist messaging',
+      hint: 'ACL-checked peer messages on shared issues.',
+    },
+    { key: 'new_provider', label: 'New model provider', hint: 'Use an unapproved model provider.' },
+    { key: 'wake_host', label: 'Wake remote host', hint: 'Power on or wake a worker host.' },
+    { key: 'api_spend', label: 'Paid API spend', hint: 'Incur metered external API charges.' },
+    { key: 'push', label: 'Git push', hint: 'Push commits to a remote repository.' },
+    { key: 'create_pr', label: 'Create pull request', hint: 'Open a pull request on the forge.' },
+    { key: 'merge', label: 'Merge pull request', hint: 'Merge changes to a target branch.' },
+    {
+      key: 'publish',
+      label: 'Publish package or release',
+      hint: 'Publish an external package or artifact.',
+    },
+    {
+      key: 'deploy',
+      label: 'Deploy to environment',
+      hint: 'Roll out changes to staging or production.',
+    },
+    {
+      key: 'vault_write',
+      label: 'Write credentials vault',
+      hint: 'Mutate stored secrets or vault entries.',
+    },
+  ];
 
   let { ui }: { ui: Workspace } = $props();
   let query = $state(''),
@@ -69,6 +112,34 @@
     detailsNote = $state('');
   // This form's identity: its retries resend one intent; a remounted form starts another.
   const detailsForm = newIdempotencyKey();
+  const policyForm = newIdempotencyKey();
+  let policyDraft = $state<Record<string, PolicyEffect>>({});
+  let policyBase = $state({ key: '', policyVersion: 0, projectVersion: 0 });
+  const policyDirty = $derived(
+    policyRuleMeta.some(
+      (r) => (policyDraft[r.key] ?? 'deny') !== (project.policy?.rules?.[r.key] ?? 'deny'),
+    ),
+  );
+  $effect(() => {
+    const pv = project.policy?.version ?? 0;
+    if (policyBase.key !== project.key || policyBase.policyVersion !== pv) {
+      const next: Record<string, PolicyEffect> = {};
+      for (const r of policyRuleMeta) {
+        next[r.key] = project.policy?.rules?.[r.key] ?? 'deny';
+      }
+      policyDraft = next;
+      policyBase = { key: project.key, policyVersion: pv, projectVersion: project.version };
+    }
+  });
+  async function savePolicy() {
+    if (!ui.isHttp || archived || !policyDirty) return;
+    await ui.updateProjectPolicy(project, { ...policyDraft }, project.version, policyForm);
+  }
+  $effect(() => {
+    if (ui.isHttp && !all && tab === 'Activity' && project.key) {
+      void ui.loadEvents(project.key);
+    }
+  });
   function loadDetails() {
     base = { key: project.key, version: project.version, name: project.name, about: project.about };
     projectName = project.name;
@@ -556,9 +627,49 @@
       </div>
     {:else}<p class="my-3 text-muted-foreground">No epics yet.</p>{/each}
   {:else if tab === 'Activity'}
-    {#each issues as i}{#each i.events as event}<ListRow onclick={() => ui.review(i.key)}>
-          <small>{i.key}</small>{event}
-        </ListRow>{/each}{/each}
+    {#if ui.isHttp}
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <small class="text-xs text-muted-foreground">
+          Durable event history for {project.key} · cursor #{ui.eventsNextCursor}
+        </small>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={ui.eventsLoading}
+          onclick={() => void ui.loadEvents(project.key)}
+        >
+          <RefreshCw />Refresh
+        </Button>
+      </div>
+      {#each ui.events as ev (ev.seq)}
+        <ListRow onclick={() => (ev.issueId ? ui.review(ev.issueId) : undefined)}>
+          <small class="font-mono text-xs text-muted-foreground">#{ev.seq}</small>
+          <span class="min-w-0 flex-1">
+            <strong class="font-medium">{ev.kind}</strong>
+            <small class="ml-2 text-muted-foreground">by {ev.actorId}</small>
+          </span>
+          {#if typeof ev.payload?.action === 'string'}
+            <Badge variant="outline">{ev.payload.action}</Badge>
+          {/if}
+          {#if typeof ev.payload?.status === 'string'}
+            <Badge variant="secondary">{ev.payload.status}</Badge>
+          {/if}
+          {#if typeof ev.payload?.policyVersion === 'number'}
+            <Badge variant="outline">policy v{ev.payload.policyVersion}</Badge>
+          {/if}
+        </ListRow>
+      {:else}
+        <p class="my-3 text-muted-foreground">
+          {ui.eventsLoading
+            ? 'Loading event history…'
+            : 'No durable events recorded for this project yet.'}
+        </p>
+      {/each}
+    {:else}
+      {#each issues as i}{#each i.events as event}<ListRow onclick={() => ui.review(i.key)}>
+            <small>{i.key}</small>{event}
+          </ListRow>{/each}{/each}
+    {/if}
   {:else if tab === 'Artifacts'}<Gallery {ui} project={project.key} />
   {:else if tab === 'Knowledge'}{#key project.key}<Directory {ui} scoped />{/key}
   {:else}
@@ -620,13 +731,54 @@
       </form>
     </Card.Root>
     <Card.Root class="mt-3 max-w-190 gap-4 px-5">
-      <h2 class="text-[19px]">Project permissions</h2>
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-[19px]">Project permissions</h2>
+        {#if ui.isHttp && project.policy}
+          <Badge variant="outline">Policy v{project.policy.version}</Badge>
+        {/if}
+      </div>
       {#if ui.isHttp}
-        <!-- No server endpoint stores these policies yet; never present local toggles as saved. -->
-        <p class="text-muted-foreground">
-          Issue intake, mention requests and delivery workflow are not available from the local API yet.
-          Delivery stays manual: accepting a revision never triggers delivery.
-        </p>
+        <form
+          class="flex flex-col gap-3"
+          onsubmit={(e) => {
+            e.preventDefault();
+            void savePolicy();
+          }}
+        >
+          <p class="text-sm text-muted-foreground">
+            Per-project authority matrix evaluated at point of use. Accepting a revision never triggers
+            merge or delivery, and specialists cannot escalate to coordinator powers.
+          </p>
+          <div class="grid gap-2.5">
+            {#each policyRuleMeta as rule (rule.key)}
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2">
+                <div class="min-w-0 flex-1">
+                  <Label for={'policy-' + rule.key} class="text-sm font-medium">{rule.label}</Label>
+                  <p class="text-xs text-muted-foreground">{rule.hint}</p>
+                </div>
+                <NativeSelect
+                  id={'policy-' + rule.key}
+                  aria-label={rule.label}
+                  class="w-32"
+                  disabled={ui.busy || archived}
+                  bind:value={policyDraft[rule.key]}
+                >
+                  <NativeSelectOption value="allow">Allow</NativeSelectOption>
+                  <NativeSelectOption value="ask">Ask</NativeSelectOption>
+                  <NativeSelectOption value="deny">Deny</NativeSelectOption>
+                </NativeSelect>
+              </div>
+            {/each}
+          </div>
+          <div class="flex items-center gap-2.5 pt-1">
+            <Button type="submit" disabled={ui.busy || archived || !policyDirty}>
+              Save permissions
+            </Button>
+            <small class="text-xs text-muted-foreground">
+              Every save creates an immutable policy version.
+            </small>
+          </div>
+        </form>
       {:else}
         <p class="text-muted-foreground">These controls only change the local simulation.</p>
         <Label class="font-normal">

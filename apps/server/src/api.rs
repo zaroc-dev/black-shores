@@ -129,6 +129,23 @@ pub fn router() -> Router {
             post(conversation).with_state("conversation.retry"),
         )
         .route("/api/decisions", get(decisions))
+        .route("/api/decisions/{id}/resolve", post(resolve_decision))
+        .route("/api/decisions/{id}/revoke", post(revoke_decision))
+        .route("/api/projects/{key}/policy", post(update_project_policy))
+        .route("/api/actions/request", post(request_action))
+        .route("/api/actions/execute", post(execute_action))
+        .route("/api/events", get(list_events))
+        .route("/api/events/ack", post(ack_events))
+        .route("/api/coordinator/snapshot", get(coordinator_snapshot))
+        .route("/api/assignments/{id}/roster", post(set_lead_roster))
+        .route("/api/assignments/{id}/delegate", post(delegate_assignment))
+        .route("/api/assignments/{id}/dispatch", post(dispatch_assignment))
+        .route(
+            "/api/issues/{id}/messages",
+            get(list_issue_messages).post(send_issue_message),
+        )
+        .route("/api/issues/{id}/access/revoke", post(revoke_issue_access))
+        .route("/api/mcp", post(mcp_rpc))
         .route("/api/agents", get(list_agents).post(create_agent))
         .route("/api/agents/{id}", get(get_agent))
         .route("/api/agents/{id}/export", get(export_agent))
@@ -456,10 +473,216 @@ async fn conversation(
         .map(Json)
 }
 
-async fn decisions() -> Reply {
-    database().await?;
-    if crate::fixtures_enabled() {
-        return Ok(Json(fake::decisions()));
+fn percent_decode(raw: &str) -> Result<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if i + 2 >= bytes.len() {
+                    return Err(invalid());
+                }
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| invalid())?;
+                let val = u8::from_str_radix(hex, 16).map_err(|_| invalid())?;
+                out.push(val);
+                i += 3;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
     }
-    Ok(Json(json!({"decisions": []})))
+    String::from_utf8(out).map_err(|_| invalid())
+}
+
+fn parse_query_pairs(raw: Option<&str>) -> Result<Vec<(String, String)>> {
+    let Some(q) = raw else {
+        return Ok(Vec::new());
+    };
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut pairs = Vec::new();
+    for part in q.split('&') {
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = part.split_once('=').ok_or_else(invalid)?;
+        pairs.push((percent_decode(k)?, percent_decode(v)?));
+    }
+    Ok(pairs)
+}
+
+async fn decisions(RawQuery(query): RawQuery) -> Reply {
+    let mut status: Option<String> = None;
+    for (k, v) in parse_query_pairs(query.as_deref())? {
+        if k == "status" {
+            status = Some(v);
+        } else {
+            return Err(invalid());
+        }
+    }
+    crate::authority::list_decisions(status.as_deref())
+        .await
+        .map(Json)
+}
+
+async fn update_project_policy(
+    who: Option<Extension<auth::Actor>>,
+    Path(key): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::update_project_policy(&actor_ctx(who), &key, body)
+        .await
+        .map(Json)
+}
+
+async fn request_action(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::request_action(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn execute_action(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::execute_action(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn resolve_decision(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::resolve_decision(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn revoke_decision(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::revoke_decision(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn list_events(RawQuery(query): RawQuery) -> Reply {
+    let mut q = crate::authority::EventsQuery::default();
+    for (k, v) in parse_query_pairs(query.as_deref())? {
+        match k.as_str() {
+            "cursor" => q.cursor = Some(v.parse().map_err(|_| invalid())?),
+            "limit" => q.limit = Some(v.parse().map_err(|_| invalid())?),
+            "projectKey" => q.project_key = Some(v),
+            "issueId" => q.issue_id = Some(v),
+            "kind" => q.kind = Some(v),
+            "consumerId" => q.consumer_id = Some(v),
+            _ => return Err(invalid()),
+        }
+    }
+    crate::authority::list_events(q).await.map(Json)
+}
+
+async fn ack_events(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::ack_cursor(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn coordinator_snapshot(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::authority::coordinator_snapshot(&actor_ctx(who))
+        .await
+        .map(Json)
+}
+
+async fn set_lead_roster(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::set_lead_roster(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn delegate_assignment(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::delegate_assignment(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn dispatch_assignment(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::dispatch_assignment(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn list_issue_messages(who: Option<Extension<auth::Actor>>, Path(id): Path<String>) -> Reply {
+    crate::authority::list_issue_messages(&actor_ctx(who), &id)
+        .await
+        .map(Json)
+}
+
+async fn send_issue_message(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::send_issue_message(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn revoke_issue_access(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::authority::revoke_issue_access(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn mcp_rpc(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::mcp::handle(&actor_ctx(who), body).await.map(Json)
 }

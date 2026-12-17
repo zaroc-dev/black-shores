@@ -3,7 +3,9 @@ import type {
   AgentProfile,
   Epic,
   Issue,
+  PeerMessage,
   PendingDecision,
+  PolicyEffect,
   ProfileDefinition,
   Project,
   Revision,
@@ -11,6 +13,7 @@ import type {
   Stage,
   Thread,
   WorkspaceData,
+  WorkspaceEvent,
 } from './fixtures';
 
 export type ConflictCode =
@@ -38,6 +41,11 @@ export type ConflictCode =
   | 'already_disabled'
   | 'already_enabled'
   | 'temporary_scope_mismatch'
+  | 'already_resolved'
+  | 'stale_target_digest'
+  | 'decision_expired'
+  | 'decision_not_approved'
+  | 'roster_threshold_unmet'
   | 'conflict';
 
 export class DataSourceError extends Error {
@@ -338,6 +346,46 @@ export type ToggleAgentProfileCommand = {
   disable: boolean;
 };
 
+export type UpdateProjectPolicyCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  projectKey: string;
+  rules: Record<string, PolicyEffect>;
+};
+
+export type ResolveDecisionCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  decisionId: string;
+  choice: 'approve' | 'decline';
+  targetDigest: string;
+  surface?: 'web' | 'discord' | 'mcp' | 'api';
+  note?: string;
+};
+
+export type RevokeDecisionCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  decisionId: string;
+  reason?: string;
+};
+
+export type EventsPage = {
+  events: WorkspaceEvent[];
+  nextCursor: number;
+  hasMore: boolean;
+  expiredCursor: boolean;
+};
+
+export type SendIssueMessageCommand = {
+  idempotencyKey: string;
+  issueId: string;
+  recipientActorId: string;
+  body: string;
+  replyToId?: string | null;
+  artifactRef?: string | null;
+};
+
 export interface DataSource {
   readonly kind: 'local' | 'http';
   checkReady(): Promise<string>;
@@ -361,6 +409,17 @@ export interface DataSource {
   promoteAgentProfile?(cmd: PromoteAgentProfileCommand): Promise<AgentProfile>;
   toggleAgentProfile?(cmd: ToggleAgentProfileCommand): Promise<AgentProfile>;
   exportAgentProfile?(profileId: string): Promise<Record<string, unknown>>;
+  updateProjectPolicy?(cmd: UpdateProjectPolicyCommand): Promise<Project>;
+  resolveDecision?(cmd: ResolveDecisionCommand): Promise<PendingDecision>;
+  revokeDecision?(cmd: RevokeDecisionCommand): Promise<PendingDecision>;
+  loadEvents?(opts?: {
+    cursor?: number;
+    limit?: number;
+    projectKey?: string;
+    issueId?: string;
+  }): Promise<EventsPage>;
+  loadIssueMessages?(issueId: string): Promise<PeerMessage[]>;
+  sendIssueMessage?(cmd: SendIssueMessageCommand): Promise<PeerMessage>;
   loadDecisions(): Promise<PendingDecision[]>;
   createIssue(cmd: CreateIssueCommand): Promise<Issue>;
   moveIssue(cmd: MoveIssueCommand): Promise<Issue>;

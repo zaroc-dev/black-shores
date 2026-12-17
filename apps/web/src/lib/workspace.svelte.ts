@@ -6,12 +6,16 @@ import {
   type AgentProfile,
   type Epic,
   type Issue,
+  type PeerMessage,
+  type PendingDecision,
+  type PolicyEffect,
   type ProfileDefinition,
   type Project,
   type Stage,
   type Thread,
   type Turn,
   type WorkspaceData,
+  type WorkspaceEvent,
 } from './fixtures';
 import { apiMoveAction, boardMove } from './boardMoves';
 import {
@@ -67,6 +71,10 @@ export class Workspace {
   /** Whether the API workspace has loaded at least once. */
   loaded = $state(false);
   busy = $state(false);
+  events = $state<WorkspaceEvent[]>([]);
+  eventsLoading = $state(false);
+  eventsNextCursor = $state(0);
+  eventsHasMore = $state(false);
 
   current = $derived(
     this.data.projects.find((p) => p.key === this.project) ?? this.data.projects[0] ?? fallbackProject,
@@ -609,6 +617,28 @@ export class Workspace {
     return Boolean(result);
   }
 
+  async updateProjectPolicy(
+    p: Project,
+    rules: Record<string, PolicyEffect>,
+    expectedVersion = p.version,
+    form = '',
+  ): Promise<boolean> {
+    if (!this.isHttp || !this.source.updateProjectPolicy) return false;
+    const command = { expectedVersion, projectKey: p.key, rules };
+    const result = await this.runMutation(
+      'project.policy',
+      command,
+      async (cmd) => {
+        await this.source.updateProjectPolicy!(cmd);
+        await this.refresh();
+        return true;
+      },
+      form,
+    );
+    if (result) this.toast('Project permissions updated.');
+    return Boolean(result);
+  }
+
   async archiveProject(p: Project): Promise<boolean> {
     const command = { expectedVersion: p.version, projectKey: p.key };
     const result = await this.runMutation(
@@ -1087,7 +1117,11 @@ export class Workspace {
   }
 
   resolve(key: string, allow: boolean) {
-    const d = this.pending.find((p) => p.key === key);
+    if (this.isHttp && this.source.resolveDecision) {
+      void this.resolveHttp(key, allow);
+      return;
+    }
+    const d = this.pending.find((p) => (p.id ?? p.key) === key || p.key === key);
     if (!d || d.readOnly || this.stale) return;
     d.resolved = allow ? 'Approved' : 'Declined';
     if (key === 'skill') this.data.skills[0].status = allow ? 'Active' : 'Dismissed';
@@ -1098,6 +1132,97 @@ export class Workspace {
     }
     this.decision = '';
     this.toast(d.resolved + ' in this prototype');
+  }
+
+  private async resolveHttp(idOrKey: string, allow: boolean): Promise<boolean> {
+    if (!this.source.resolveDecision || this.stale) return false;
+    const d = this.data.pending.find((p) => (p.id ?? p.key) === idOrKey || p.key === idOrKey);
+    if (!d || !d.id || d.readOnly) return false;
+    const choice: 'approve' | 'decline' = allow ? 'approve' : 'decline';
+    const command = {
+      expectedVersion: d.version ?? 1,
+      decisionId: d.id,
+      choice,
+      targetDigest: d.targetDigest ?? '',
+      surface: 'web' as const,
+    };
+    const result = await this.runMutation(
+      'decision.resolve',
+      command,
+      async (cmd) => {
+        await this.source.resolveDecision!(cmd);
+        await this.refresh();
+        return true;
+      },
+      `${d.id}:${d.version ?? 1}:${choice}`,
+    );
+    if (result) {
+      this.toast(allow ? 'Decision approved.' : 'Decision declined.');
+    }
+    return Boolean(result);
+  }
+
+  async revokeDecision(d: PendingDecision, reason = ''): Promise<boolean> {
+    if (!this.isHttp || !this.source.revokeDecision || !d.id || d.readOnly || this.stale) {
+      return false;
+    }
+    const command = {
+      expectedVersion: d.version ?? 1,
+      decisionId: d.id,
+      reason,
+    };
+    const result = await this.runMutation(
+      'decision.revoke',
+      command,
+      async (cmd) => {
+        await this.source.revokeDecision!(cmd);
+        await this.refresh();
+        return true;
+      },
+      `${d.id}:${d.version ?? 1}:revoke`,
+    );
+    if (result) {
+      this.toast('Decision revoked.');
+    }
+    return Boolean(result);
+  }
+
+  async loadEvents(projectKey?: string) {
+    if (!this.isHttp || !this.source.loadEvents) return;
+    this.eventsLoading = true;
+    try {
+      const page = await this.source.loadEvents({
+        cursor: 0,
+        limit: 200,
+        ...(projectKey ? { projectKey } : {}),
+      });
+      this.events = [...page.events].reverse();
+      this.eventsNextCursor = page.nextCursor;
+      this.eventsHasMore = page.hasMore;
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'Unable to load event history.');
+    } finally {
+      this.eventsLoading = false;
+    }
+  }
+
+  async loadIssueMessages(issueId: string): Promise<PeerMessage[]> {
+    if (!this.isHttp || !this.source.loadIssueMessages) return [];
+    return this.source.loadIssueMessages(issueId);
+  }
+
+  async sendIssueMessage(
+    issueId: string,
+    recipientActorId: string,
+    body: string,
+  ): Promise<PeerMessage | null> {
+    if (!this.isHttp || !this.source.sendIssueMessage) return null;
+    return this.source.sendIssueMessage({
+      idempotencyKey: newIdempotencyKey(),
+      issueId,
+      recipientActorId,
+      body,
+    });
   }
 
   newThread(title: string, id = crypto.randomUUID().toString()) {
