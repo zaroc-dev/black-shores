@@ -230,6 +230,8 @@ function childEnv(inherited: NodeJS.ProcessEnv, root: string, extra: NodeJS.Proc
     BS_STATE_DIR: root,
     BS_SOCKET: root,
     PGDATA: join(root, 'pg'),
+    // Browser-managed coordinator settings (ADR-0023) live in the scratch root.
+    BS_CONFIG_DIR: root,
     BS_FIXTURES: 'demo',
     BS_AUTH_MODE: 'local_test_stub',
     ...extra,

@@ -35,16 +35,13 @@ test.describe.serial('owner sign-in on an installation without fixtures', () => 
     await page.goto(harness.baseUrl);
     await expect(page.getByRole('heading', { name: 'Set up the owner account' })).toBeVisible();
 
-    const token = harness.cli(['create-setup-token', '--ttl-minutes', '5']);
-    expect(token).toMatch(/^bs_setup_/);
-    await page.getByLabel('Setup token').fill('bs_setup_not-the-token');
-    await page.getByLabel('New password').fill(PASSWORD);
-    await page.getByLabel('Confirm password').fill(PASSWORD);
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByRole('alert')).toContainText('invalid, expired or already used');
-
-    await page.getByLabel('Setup token').fill(token);
+    // The first visitor claims the installation; no operator command is needed.
     await page.getByLabel('Your name').fill('Ada');
+    await page.getByLabel('New password').fill(PASSWORD);
+    await page.getByLabel('Confirm password').fill('a different passphrase');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await page.getByLabel('Confirm password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Create account' }).click();
 
     // A fresh installation is empty: no example projects, agents or conversations.
@@ -54,6 +51,12 @@ test.describe.serial('owner sign-in on an installation without fixtures', () => 
     for (const sample of ['Atlas', 'Shopping', 'Demo specialist', 'Home server']) {
       await expect(page.getByText(sample)).toHaveCount(0);
     }
+    // Once claimed, nobody else can set up the installation.
+    const again = await page.request.post(`${harness.baseUrl}/api/auth/setup`, {
+      headers: { 'x-requested-with': 'black-shores' },
+      data: { password: 'another long passphrase' },
+    });
+    expect(again.status()).toBe(409);
     const projects = await page.request.get(`${harness.baseUrl}/api/projects`);
     expect(await projects.json()).toEqual({ projects: [] });
 
@@ -101,5 +104,55 @@ test.describe.serial('owner sign-in on an installation without fixtures', () => 
     await page.getByLabel('Password').fill('operator reset passphrase');
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeHidden();
+  });
+
+  test('the owner connects the coordinator and grants it access from the browser', async ({ page }) => {
+    await page.goto(harness.baseUrl);
+    await page.getByLabel('Password').fill('operator reset passphrase');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.goto(`${harness.baseUrl}/#Integrations`);
+    const card = page.getByRole('region', { name: /coordinator/ });
+    await expect(card.getByText('Not connected')).toBeVisible();
+
+    // A short key is refused before anything is stored.
+    await card.getByLabel('Hermes API address').fill('http://127.0.0.1:9');
+    await card.getByLabel('API key').fill('short');
+    await card.getByRole('button', { name: 'Connect' }).click();
+    await expect(card.getByRole('alert')).toContainText('API key');
+    await expect(card.getByText('Not connected')).toBeVisible();
+
+    // Saved even while the coordinator is down; the check says so and the key is not echoed.
+    const key = 'synthetic-coordinator-key-0001';
+    await card.getByLabel('API key').fill(key);
+    await card.getByRole('button', { name: 'Connect' }).click();
+    await expect(card.getByRole('status').filter({ hasText: 'unreachable' })).toBeVisible();
+    await expect(card.getByLabel('API key')).toHaveValue('');
+    await expect(card.getByLabel('API key')).toHaveAttribute('placeholder', /Stored/);
+    const doc = await page.request.get(`${harness.baseUrl}/api/coordinator/connection`);
+    expect(JSON.stringify(await doc.json())).not.toContain(key);
+
+    // The token is shown once with the Hermes configuration and works against MCP.
+    await card.getByRole('button', { name: /access$/ }).click();
+    const line = await card.getByLabel('Token line').textContent();
+    const token = line!.replace('BLACK_SHORES_TOKEN=', '').trim();
+    expect(token.length).toBeGreaterThan(20);
+    await expect(card.getByLabel('Hermes configuration')).toContainText('/api/mcp');
+    const mcp = (bearer: string) =>
+      page.request.post(`${harness.baseUrl}/api/mcp`, {
+        headers: { authorization: `Bearer ${bearer}`, 'x-requested-with': 'black-shores' },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      });
+    expect((await mcp(token)).status()).toBe(200);
+
+    // After a reload the token is gone from the page; revoking stops it working.
+    await page.reload();
+    await expect(card.getByLabel('Token line')).toHaveCount(0);
+    await expect(card.getByText(/Access granted/)).toBeVisible();
+    await card.getByRole('button', { name: 'Revoke access' }).click();
+    await expect(card.getByText('Access was revoked.')).toBeVisible();
+    expect((await mcp(token)).status()).toBe(401);
+
+    await card.getByRole('button', { name: 'Disconnect' }).click();
+    await expect(card.getByText('Not connected')).toBeVisible();
   });
 });

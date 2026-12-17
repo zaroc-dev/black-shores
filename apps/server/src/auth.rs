@@ -517,7 +517,10 @@ pub async fn login(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Setup {
-    token: String,
+    /// Optional: an installation without an owner is claimed by its first visitor. A token
+    /// from `create-setup-token`, when given, must still be valid.
+    #[serde(default)]
+    token: Option<String>,
     password: String,
     #[serde(default)]
     name: Option<String>,
@@ -560,16 +563,18 @@ pub async fn setup(
     {
         return Err(error(StatusCode::CONFLICT, "already_set_up"));
     }
-    let used = tx
-        .execute(
-            "UPDATE auth_setup_token SET used_at = now()
-             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
-            &[&digest(token.trim())],
-        )
-        .await?;
-    if used != 1 {
-        record_failure();
-        return Err(error(StatusCode::UNAUTHORIZED, "invalid_setup_token"));
+    if let Some(token) = token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        let used = tx
+            .execute(
+                "UPDATE auth_setup_token SET used_at = now()
+                 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+                &[&digest(token)],
+            )
+            .await?;
+        if used != 1 {
+            record_failure();
+            return Err(error(StatusCode::UNAUTHORIZED, "invalid_setup_token"));
+        }
     }
     tx.execute(
         "INSERT INTO owner_credential(actor_id, password_hash) VALUES ('owner', $1)",

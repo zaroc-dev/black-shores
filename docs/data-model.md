@@ -9,6 +9,7 @@ Draft for PostgreSQL. This is the contract to refine before migrations. Tables b
 | Workspace | name, owner_actor_id. One automatic workspace initially under [ADR-0008](adr/0008-workspace.md) (proposed) |
 | Actor | workspace_id, kind (human, coordinator, specialist, service), display_name, avatar_blob_id?, disabled_at |
 | CoordinatorBinding | installation_id (unique), actor_id, generation. A handover increments generation and invalidates outstanding coordinator credentials |
+| CoordinatorConnection | workspace_id (unique), adapter (`none` or `hermes`), url, version, updated_at. Set by the owner in the browser; the API key lives in a mode-600 file in `BS_CONFIG_DIR`, never in the database or events. Environment configuration overrides it |
 | ExternalIdentity | actor_id, provider_instance, subject. Unique provider instance and subject within workspace |
 | Project | workspace_id, key, title, next_issue_number, current_policy_id. Unique key within workspace |
 | PolicyVersion | project_id, number, rules, author_id. Immutable and unique per project and number |

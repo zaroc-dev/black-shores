@@ -80,6 +80,15 @@ pub struct ToolEvent {
     pub duration_ms: Option<i64>,
 }
 
+/// Result of a connection test, shown to the owner.
+#[derive(Debug, PartialEq)]
+pub struct Check {
+    pub reachable: bool,
+    /// `None` when the key could not be tested because the coordinator is unreachable.
+    pub authorized: Option<bool>,
+    pub detail: String,
+}
+
 pub enum Adapter {
     Hermes(Hermes),
     Fake,
@@ -180,6 +189,18 @@ impl Adapter {
         match self {
             Adapter::Hermes(h) => h.respond(run_id, prompt, choice).await,
             Adapter::Fake => fake_respond(run_id, prompt, choice),
+        }
+    }
+
+    /// Whether the coordinator answers and accepts the configured key.
+    pub async fn check(&self) -> Check {
+        match self {
+            Adapter::Hermes(h) => h.check().await,
+            Adapter::Fake => Check {
+                reachable: !fake().lock().unwrap().offline,
+                authorized: Some(true),
+                detail: "Test coordinator".into(),
+            },
         }
     }
 
@@ -284,6 +305,10 @@ impl Hermes {
         }
     }
 
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
     async fn respond(&self, run_id: &str, prompt: &Prompt, choice: &str) -> Responded {
         // The canonical owner accepts exactly these fields; older servers take the id alone.
         let body = match prompt.generation {
@@ -357,6 +382,40 @@ impl Hermes {
             }
         }
         events
+    }
+
+    async fn check(&self) -> Check {
+        if !self.healthy().await {
+            return Check {
+                reachable: false,
+                authorized: None,
+                detail: format!("No answer from {}/health.", self.base),
+            };
+        }
+        let res = self
+            .client
+            .get(format!("{}/v1/models", self.base))
+            .bearer_auth(&self.key)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await;
+        let (authorized, detail) = match res {
+            Ok(r) if r.status().is_success() => (Some(true), "Connected.".to_owned()),
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => (
+                Some(false),
+                "The coordinator refused the API key.".to_owned(),
+            ),
+            Ok(r) => (
+                None,
+                format!("The coordinator returned {}.", r.status().as_u16()),
+            ),
+            Err(e) => (None, transport_error(&e)),
+        };
+        Check {
+            reachable: true,
+            authorized,
+            detail,
+        }
     }
 
     async fn healthy(&self) -> bool {

@@ -6,6 +6,7 @@ mod authority;
 #[cfg(test)]
 mod authority_tests;
 mod commands;
+mod connection;
 mod conversations;
 #[cfg(test)]
 mod conversations_tests;
@@ -29,7 +30,7 @@ use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 10;
+pub(crate) const LATEST_MIGRATION: i32 = 11;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -138,6 +139,10 @@ async fn migrate() -> Result<()> {
             10,
             include_str!("../migrations/010_conversation_approvals_activity.sql"),
         ),
+        (
+            11,
+            include_str!("../migrations/011_coordinator_connection.sql"),
+        ),
     ] {
         if tx
             .query_opt(
@@ -206,6 +211,7 @@ fn configure() -> Result<()> {
     }
     auth::set_mode(mode);
     coordinator::install(coordinator::from_env(mode == auth::Mode::LocalTestStub)?);
+    connection::set_env_managed(env_opt("BS_COORDINATOR")?.is_some_and(|v| !v.trim().is_empty()));
     auth::validate_settings()
 }
 
@@ -242,7 +248,9 @@ async fn main() -> Result<()> {
     }
     let addr = parse_bind_addr(env_opt("BS_ADDR")?.as_deref())?;
     migrate().await?;
+    connection::load().await?;
     let listener = TcpListener::bind(addr).await?;
+    connection::set_listen_addr(listener.local_addr()?);
     println!(
         "Black Shores API on http://{}/api/ready",
         listener.local_addr()?

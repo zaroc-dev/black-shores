@@ -36,12 +36,27 @@ function authMessage(code: string, status: number): string {
       return 'The request was blocked because it did not come from this site.';
     case 'network_error':
       return 'The Black Shores API is unreachable.';
+    case 'api_key_required':
+      return 'Enter the coordinator API key.';
+    case 'invalid_api_key':
+      return 'The API key must be 16 to 512 characters without spaces.';
+    case 'invalid_input':
+      return 'Check the address: it must start with http:// or https://.';
+    case 'coordinator_managed_by_environment':
+      return 'The connection is set by the server configuration and cannot be changed here.';
+    case 'config_dir_unset':
+      return 'The server has no configuration directory (BS_CONFIG_DIR) for storing the key.';
+    case 'coordinator_unavailable':
+      return 'No coordinator is connected.';
+    case 'forbidden':
+      return 'Only the owner can do this.';
     default:
       return `Sign-in failed (${code || status}).`;
   }
 }
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+/** JSON request to the same-origin API with the CSRF header; errors become `AuthError`. */
+export async function call<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -69,8 +84,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 export const getSession = () => call<SessionState>('/api/auth/session');
 export const login = (password: string) => call<unknown>('/api/auth/login', { password });
-export const setup = (token: string, password: string, name: string) =>
-  call<unknown>('/api/auth/setup', { token, password, ...(name.trim() ? { name } : {}) });
+/** Claims an installation that has no owner yet; the first account created owns it. */
+export const setup = (password: string, name: string) =>
+  call<unknown>('/api/auth/setup', { password, ...(name.trim() ? { name } : {}) });
 export const logout = () => call<unknown>('/api/auth/logout', {});
 export const changePassword = (currentPassword: string, newPassword: string) =>
   call<unknown>('/api/auth/password', { currentPassword, newPassword });

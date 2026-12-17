@@ -186,6 +186,12 @@ pub fn router() -> Router {
             post(profile_command).with_state("agent_request.create"),
         )
         .route("/api/coordinator/handover", post(coordinator_handover))
+        .route(
+            "/api/coordinator/connection",
+            get(connection_get).post(connection_set),
+        )
+        .route("/api/coordinator/connection/test", post(connection_test))
+        .route("/api/coordinator/access/revoke", post(access_revoke))
         .route("/api/auth/session", get(auth::session))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/setup", post(auth::setup))
@@ -285,6 +291,30 @@ async fn create_agent(
 ) -> Reply {
     let Json(body) = body.map_err(|_| invalid())?;
     crate::profiles::submit(&actor_ctx(who), "agent.create", "", body)
+        .await
+        .map(Json)
+}
+
+async fn connection_get(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::connection::get(&actor_ctx(who)).await.map(Json)
+}
+
+async fn connection_set(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::connection::set(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn connection_test(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::connection::test(&actor_ctx(who)).await.map(Json)
+}
+
+async fn access_revoke(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::connection::revoke_access(&actor_ctx(who))
         .await
         .map(Json)
 }
@@ -690,7 +720,10 @@ async fn revoke_issue_access(
 async fn mcp_rpc(
     who: Option<Extension<auth::Actor>>,
     body: std::result::Result<Json<Value>, JsonRejection>,
-) -> Reply {
+) -> Result<Response> {
     let Json(body) = body.map_err(|_| invalid())?;
-    crate::mcp::handle(&actor_ctx(who), body).await.map(Json)
+    Ok(match crate::mcp::handle(&actor_ctx(who), body).await? {
+        Some(reply) => Json(reply).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    })
 }

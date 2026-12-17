@@ -1,4 +1,4 @@
-Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 9 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting principal from the verified session cookie, authenticated `Authorization: Bearer <token>` service token (or, in the loopback development stub, the installation owner). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled actor is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
+Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 11 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting principal from the verified session cookie, authenticated `Authorization: Bearer <token>` service token (or, in the loopback development stub, the installation owner). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled actor is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
 
 ## Authentication
 
@@ -9,12 +9,12 @@ Every non-GET request must send `X-Requested-With: black-shores` (`403 csrf_fail
 | Route | Body | Result |
 | --- | --- | --- |
 | `GET /api/auth/session` | — | `{"mode":"required","authenticated":false,"setupRequired":true,"actor":null}` |
-| `POST /api/auth/setup` | `{"token":"bs_setup_…","password":"…","name":"Ada"}` | Sets the first owner password from a one-time token, signs in. `401 invalid_setup_token`, `409 already_set_up`, `400 weak_password` (fewer than 12 characters) |
+| `POST /api/auth/setup` | `{"password":"…","name":"Ada"}` | While no owner exists, the first caller becomes the owner and is signed in. An optional `token` from `create-setup-token` is checked when sent. `401 invalid_setup_token`, `409 already_set_up`, `400 weak_password` (fewer than 12 characters) |
 | `POST /api/auth/login` | `{"password":"…"}` | Sets the session cookie. `401 invalid_credentials`; `429 too_many_attempts` after 10 failures in 10 minutes |
 | `POST /api/auth/logout` | `{}` | Revokes the current session and clears the cookie |
 | `POST /api/auth/password` | `{"currentPassword":"…","newPassword":"…"}` | Changes the password, revokes all other sessions and issues a new cookie |
 
-Operators run `black-shores create-setup-token [--ttl-minutes N]` (default 60) to print a setup token, or `black-shores set-owner-password` with the password on standard input to set or reset it directly; a reset revokes every session.
+Operators can still run `black-shores create-setup-token [--ttl-minutes N]` (default 60) to print a setup token, or `black-shores set-owner-password` with the password on standard input to set or reset it directly; a reset revokes every session.
 
 ## Board
 
@@ -214,6 +214,18 @@ The owner authors reusable profile definitions and requests new specialist ident
 
 Manual assignment (`POST /api/issues/{id}/assign`) works with any enabled specialist profile even while no coordinator is connected, pins `profile_version_id` and a secret-free `config_snapshot` on `assignment`, and rejects temporary specialists scoped to a different issue with `409 temporary_scope_mismatch`.
 
+## Coordinator connection
+
+Owner only. The API key is accepted on write and never returned. `GET /api/coordinator/connection` and every POST below return `{"connection":{...}}`; saving and testing also return `"check":{"reachable":true,"authorized":true,"detail":"…"}`. The connection document has `source` (`none`, `browser` or `environment`), `editable`, `configDirSet`, `adapter`, `url`, `keyStored`, `name`, `online`, `version`, `mcpUrl` and `access` (`bound`, `actorId`, `generation`, `activeTokens`, `issuedAt`).
+
+| POST path | Body | Result |
+| --- | --- | --- |
+| `/api/coordinator/connection` | `{"adapter":"hermes","url":"http://127.0.0.1:8642","apiKey":"…"}` or `{"adapter":"none"}` | Saves the address and writes the key to `BS_CONFIG_DIR`; `apiKey` may be omitted to keep the stored key. `none` disconnects and deletes the key. `400 invalid_input`, `400 invalid_api_key` (16–512 characters without whitespace), `400 api_key_required`, `409 coordinator_managed_by_environment`, `409 config_dir_unset` |
+| `/api/coordinator/connection/test` | `{}` | Checks reachability and the key. `409 coordinator_unavailable` when none is configured |
+| `/api/coordinator/access/revoke` | `{}` | Revokes the active coordinator generation's tokens |
+
+Tokens are issued with `/api/coordinator/handover` below.
+
 ## Permissions, event history, inbox, delegation, peer messaging and MCP
 
 Every gated action is evaluated at point of use against the project's active `project_policy` version, actor role, and exact target digest. Accepting a revision never implicitly triggers `push`, `create_pr`, `merge`, `publish`, or `deploy`. Specialists can never escalate into coordinator powers (`create_agent`, `change_lead_roster`).
@@ -236,4 +248,4 @@ Every gated action is evaluated at point of use against the project's active `pr
 | `/api/assignments/{id}/dispatch` | `{"idempotencyKey":"dsp1"}` | `{"assignment":{...}}` (rechecks lead roster membership and authority immediately before dispatch; fails with `403 forbidden` if the specialist was removed from the roster) |
 | `/api/issues/{id}/messages` | `{"idempotencyKey":"msg1","recipientActorId":"agent_b","body":"API schema ready"}` | `{"message":{...}}` (ACL-checked peer messaging between active participants on the same issue or parent/child; checks `message_specialist` policy and `issue_access_revocation`; carries zero implicit authority and cannot approve or dispatch work) |
 | `/api/issues/{id}/access/revoke` | `{"idempotencyKey":"acc1","actorId":"agent_b"}` | `{"issueId":"i1","actorId":"agent_b","revoked":true}` (immediately blocks future reads and sends for that actor on the issue) |
-| `/api/mcp` | `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` | Authenticated MCP JSON-RPC 2.0 bridge (`initialize`, `tools/list`, `tools/call`) reusing the server's domain, authority, and idempotency layer. Actor identity is always derived from the authenticated session or bearer token; any untrusted `actor`, `actorId`, or `role` hints in tool arguments are rejected or stripped. |
+| `/api/mcp` | `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` | Authenticated MCP JSON-RPC 2.0 bridge (`initialize`, `ping`, `tools/list` with an `inputSchema` per tool, `tools/call`; notifications return `202` with no body) reusing the server's domain, authority, and idempotency layer. Actor identity is always derived from the authenticated session or bearer token; any untrusted `actor`, `actorId`, or `role` hints in tool arguments are rejected or stripped. |
