@@ -1,0 +1,16 @@
+<script lang="ts">
+  import { Dialog as SheetPrimitive } from 'bits-ui';
+  import { cn } from '#lib/utils.ts';
+
+  let { ref = $bindable(null), class: className, ...restProps }: SheetPrimitive.OverlayProps = $props();
+</script>
+
+<SheetPrimitive.Overlay
+  bind:ref
+  data-slot="sheet-overlay"
+  class={cn(
+    'bg-neutral-950/70 supports-backdrop-filter:backdrop-blur-[2px] fixed inset-0 z-50 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
+    className,
+  )}
+  {...restProps}
+/>

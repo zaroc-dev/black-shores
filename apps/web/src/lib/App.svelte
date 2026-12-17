@@ -33,6 +33,14 @@
   import Decisions from './Decisions.svelte';
   import Directory from './Directory.svelte';
   import Editor from './Editor.svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Input } from '#lib/components/ui/input/index.ts';
+  import { Kbd } from '#lib/components/ui/kbd/index.ts';
+  import * as Dialog from '#lib/components/ui/dialog/index.ts';
+  import * as Sheet from '#lib/components/ui/sheet/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import { cn } from '#lib/utils.ts';
+  import { page } from './styles';
 
   let { source, ownerName = '' }: { source?: DataSource; ownerName?: string } = $props();
   const ui = new Workspace(untrack(() => source));
@@ -40,7 +48,8 @@
     ui.ownerName = ownerName;
   });
   let loaded = $state(false);
-  let dialog: HTMLDialogElement;
+  let sheetPanel = $state<HTMLElement | null>(null);
+  let dialogPanel = $state<HTMLElement | null>(null);
   let query = $state('');
   let saved = '';
   let before = '';
@@ -66,6 +75,12 @@
     },
   ];
   const home = $derived(ui.view === 'Home');
+  const navItem =
+    'flex w-full cursor-pointer items-center justify-start gap-3 rounded-md px-3 py-2 text-[13px] text-sidebar-foreground transition-colors hover:bg-muted/60 hover:text-foreground';
+  const projectTones = ['bg-ocean-400', 'bg-amber-400', 'bg-green-400', 'bg-violet-400'];
+  const banner =
+    'mx-4 mt-3.5 flex items-center gap-3 rounded-xl border px-4 py-3 text-[13px] min-[900px]:mx-[clamp(16px,3vw,54px)]';
+
   const coordinatorLabel = $derived(ui.data.coordinatorName || 'Shorekeeper');
 
   onMount(() => {
@@ -101,21 +116,31 @@
     }
   });
 
+  // Inbox and issue review slide in from the right; forms, search and notices are centred.
+  const side = $derived(['Inbox', 'Review'].includes(ui.drawer) && !ui.stale);
+  const centred = $derived(ui.stale || (!!ui.drawer && !side));
   $effect(() => {
-    if (ui.drawer || ui.stale) {
-      if (!dialog.open) dialog.showModal();
-      if (before !== ui.drawer) dialog.scrollTop = 0;
-    } else dialog.close();
+    if (before !== ui.drawer) for (const el of [sheetPanel, dialogPanel]) if (el) el.scrollTop = 0;
     before = ui.drawer;
   });
+  function dismiss(open: boolean) {
+    if (!open && !ui.stale) ui.drawer = '';
+  }
 
+  // The dialog closes on the same Escape before it reaches the window, so remember whether a
+  // panel was open when the key went down (window capture runs before the dialog's handler).
+  let escapeClosedPanel = false;
+  function keysCapture(e: KeyboardEvent) {
+    if (e.key === 'Escape') escapeClosedPanel = !!ui.drawer || ui.stale;
+  }
   function keys(e: KeyboardEvent) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       query = '';
       ui.drawer = 'Search';
     }
-    if (e.key === 'Escape' && !ui.drawer) ui.nav = false;
+    // An Escape that closed a dialog must not also collapse the navigation.
+    if (e.key === 'Escape' && !ui.drawer && !escapeClosedPanel) ui.nav = false;
   }
 </script>
 
@@ -129,210 +154,290 @@
 <svelte:window
   onhashchange={() => ui.route()}
   onkeydown={keys}
+  onkeydowncapture={keysCapture}
   onstorage={(e) => {
     if (!ui.isHttp && e.key === storageKey && e.newValue !== saved) ui.stale = true;
   }}
 />
-<div class="shell">
+<div class="flex h-dvh overflow-hidden">
   {#if ui.nav}
-    <button aria-label="Dismiss navigation" class="shade" onclick={() => (ui.nav = false)}></button>
-    <aside>
-      <div class="brand">
-        <button aria-label="Collapse navigation" class="icon" onclick={() => (ui.nav = false)}>
+    <button
+      aria-label="Dismiss navigation"
+      class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in-0 min-[900px]:hidden"
+      onclick={() => (ui.nav = false)}
+    ></button>
+    <aside
+      class="fixed inset-y-0 left-0 z-50 flex w-62 flex-col border-r border-sidebar-border bg-sidebar px-3 pb-2.5 text-sidebar-foreground animate-in slide-in-from-left-8 fade-in-0 duration-200 min-[900px]:static min-[900px]:z-auto min-[900px]:w-58"
+    >
+      <div
+        class="flex min-h-16 items-center gap-2 pl-1 text-base font-semibold tracking-tight text-foreground"
+      >
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Collapse navigation"
+          onclick={() => (ui.nav = false)}
+        >
           <PanelLeft />
-        </button>Black Shores
+        </Button>Black Shores
       </div>
-      <nav>
+      <nav class="flex-1 overflow-auto">
         {#each groups as group}
-          {#if group.title}<div class="eyebrow">{group.title}</div>{/if}
+          {#if group.title}<div
+              class="mx-3 mt-5 mb-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+            >
+              {group.title}
+            </div>{/if}
           {#each Object.entries(group.items) as [name, Icon]}
+            {@const chosen = ui.view === name || (name === 'Shorekeeper' && ui.view === 'Conversation')}
             <button
-              class:chosen={ui.view === name || (name === 'Shorekeeper' && ui.view === 'Conversation')}
+              class={cn(
+                navItem,
+                chosen && 'chosen bg-selected text-selected-foreground hover:bg-selected',
+              )}
               onclick={() => ui.go(name)}
             >
               <Icon />{name === 'Projects'
                 ? 'All projects'
                 : name === 'Shorekeeper'
                   ? coordinatorLabel
-                  : name}{#if name === 'Inbox'}<small class="push">
+                  : name}{#if name === 'Inbox'}<small class="ml-auto text-xs text-muted-foreground">
                   {ui.pending.length}
                 </small>{/if}
             </button>
           {/each}
           {#if group.title === 'Projects'}
             {#each ui.data.projects.filter((p) => p.pinned && !p.archivedAt) as p, index}
+              {@const chosen = ui.view === 'Project' && ui.project === p.key}
               <button
-                class:chosen={ui.view === 'Project' && ui.project === p.key}
+                class={cn(
+                  navItem,
+                  chosen && 'chosen bg-selected text-selected-foreground hover:bg-selected',
+                )}
                 onclick={() => ui.go('Project', p.key)}
               >
-                <span class={'project-dot c' + (index % 4)}></span>{p.name}
+                <span class={cn('mx-1 size-2 rounded-xs', projectTones[index % projectTones.length])}
+                ></span>{p.name}
               </button>
             {/each}
           {/if}
         {/each}
       </nav>
-      <button class="row settings" onclick={() => ui.go('Settings')}><Settings />Settings</button>
+      <button class={navItem} onclick={() => ui.go('Settings')}><Settings />Settings</button>
     </aside>
   {/if}
-  <div class="surface" class:home>
-    <header class="topbar">
-      {#if !ui.nav}<div class="brand">
-          <button class="icon" aria-label="Open navigation" onclick={() => (ui.nav = true)}>
-            <Menu size={21} />
-          </button><button onclick={() => ui.go('Home')}>Black Shores</button>
+  <div
+    class={cn(
+      'relative flex min-w-0 flex-1 flex-col',
+      home &&
+        'bg-[radial-gradient(ellipse_at_50%_34%,color-mix(in_oklab,var(--color-ocean-900)_55%,transparent),transparent_56%),linear-gradient(180deg,var(--color-neutral-950),var(--color-neutral-950)_68%,var(--color-ocean-950))]',
+    )}
+  >
+    <header
+      class={cn(
+        'flex h-16 flex-none items-center gap-2.5 px-4 min-[900px]:px-6',
+        home ? 'h-14 sm:h-19 min-[900px]:px-8' : 'border-b border-border/60',
+      )}
+    >
+      {#if !ui.nav}<div class="flex items-center gap-1 text-base font-semibold tracking-tight">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open navigation"
+            onclick={() => (ui.nav = true)}
+          >
+            <Menu class="size-5" />
+          </Button><button
+            class="cursor-pointer rounded-md px-1.5 py-1 hover:text-white"
+            onclick={() => ui.go('Home')}
+          >
+            Black Shores
+          </button>
         </div>{/if}
-      {#if !home}<div class="row breadcrumb">
-          <ChevronRight size={14} />{ui.view === 'Project'
+      {#if !home}<div
+          class="hidden items-center gap-2 text-[13px] text-muted-foreground min-[900px]:flex"
+        >
+          <ChevronRight class="size-3.5" />{ui.view === 'Project'
             ? ui.current.name
             : ui.view === 'Conversation'
               ? coordinatorLabel
               : ui.view}
         </div>{/if}
-      <div class="row push controls">
-        {#if !home}<button
+      <div class="ml-auto flex items-center gap-2.5 min-[900px]:gap-4">
+        {#if !home}<Button
+            variant="ghost"
+            size="icon"
             aria-label="Search"
-            class="icon"
             onclick={() => {
               query = '';
               ui.drawer = 'Search';
             }}
           >
             <Search />
-          </button>{/if}
-        <button
-          class="icon inbox"
+          </Button>{/if}
+        <Button
+          variant="ghost"
+          size="icon"
+          class="relative"
           aria-label={'Inbox, ' + ui.pending.length + ' pending'}
           onclick={() => ui.inbox()}
         >
-          <Inbox size={20} />{#if ui.pending.length}<i></i>{/if}
-        </button>
-        <span class="divider"></span><button
+          <Inbox class="size-5" />{#if ui.pending.length}<i
+              class="absolute top-1 right-1 size-1.75 rounded-full bg-primary ring-2 ring-background"
+            ></i>{/if}
+        </Button>
+        <span class="h-4 w-px bg-border"></span><button
           aria-label="Personal settings"
-          class="user"
+          class="grid size-8 cursor-pointer place-items-center rounded-full border border-ocean-700 bg-linear-to-br from-ocean-800 to-ocean-950 text-[13px] font-semibold text-ocean-100 hover:border-ocean-500"
           onclick={() => ui.go('Settings')}
         >
           Z
         </button>
       </div>
     </header>
-    <main>
+    <main class="relative min-h-0 flex-1 overflow-auto">
       {#if ui.isHttp && ui.loadError}
-        <div class="banner" role="alert">
+        <div class={cn(banner, 'border-amber-800 bg-warning-subtle text-amber-100')} role="alert">
           <span>{ui.loadError}</span>
-          <button class="secondary push" disabled={ui.loading} onclick={() => ui.init()}>
+          <Button variant="outline" class="ml-auto" disabled={ui.loading} onclick={() => ui.init()}>
             {ui.loading ? 'Retrying…' : 'Retry'}
-          </button>
+          </Button>
         </div>
       {:else if ui.isHttp && ui.loading}
-        <div class="banner info" role="status">Loading workspace from the local API…</div>
+        <div class={cn(banner, 'border-border text-foreground')} role="status">
+          Loading workspace from the local API…
+        </div>
       {:else if ui.conflict && !ui.drawer}
-        <div class="banner" role="alert">
+        <div class={cn(banner, 'border-amber-800 bg-warning-subtle text-amber-100')} role="alert">
           <span>{ui.conflict}</span>
-          <button
-            class="icon push"
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="ml-auto"
             aria-label="Dismiss conflict notice"
             onclick={() => ui.clearConflict()}
           >
             <X />
-          </button>
+          </Button>
         </div>
       {/if}
       {#if home || ui.view === 'Conversation'}<Home {ui} />
       {:else if ui.view === 'Project' || ui.view === 'My issues'}<Board {ui} />
-      {:else if ui.view === 'Artifacts'}<section class="page">
+      {:else if ui.view === 'Artifacts'}<section class={page}>
           <Gallery {ui} />
         </section>
       {:else}{#key ui.view}<Directory {ui} />{/key}{/if}
     </main>
-    {#if home}<footer>
-        <button onclick={() => ui.go('Settings')}>
-          <span class="light"></span>{ui.isHttp ? 'Local API · ' + ui.ready : 'Local prototype'}
-        </button><button
+    {#if home}<footer
+        class="pointer-events-none flex items-center justify-between px-4 py-1.5 text-xs text-muted-foreground sm:absolute sm:inset-x-0 sm:bottom-0 sm:px-8 sm:py-4 [&_button]:pointer-events-auto"
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          class="text-muted-foreground"
+          onclick={() => ui.go('Settings')}
+        >
+          <span class="size-1.75 rounded-full bg-ocean-400 shadow-[0_0_10px_var(--color-ocean-500)]"
+          ></span>{ui.isHttp ? 'Local API · ' + ui.ready : 'Local prototype'}
+        </Button><Button
+          variant="ghost"
+          size="sm"
+          class="text-muted-foreground"
           onclick={() => {
             query = '';
             ui.drawer = 'Search';
           }}
           aria-label="Search workspace"
         >
-          <Search size={14} />Search <kbd><Command size={11} /> K</kbd>
-        </button>
+          <Search class="size-3.5" />Search <Kbd><Command class="size-3" /> K</Kbd>
+        </Button>
       </footer>{/if}
   </div>
 </div>
-<dialog
-  bind:this={dialog}
-  aria-label={ui.drawer || 'Refresh required'}
-  class:side={['Inbox', 'Review'].includes(ui.drawer)}
-  class:review={ui.drawer === 'Review'}
-  oncancel={(e) => {
-    e.preventDefault();
-    ui.drawer = '';
-  }}
-  onclick={(e) => {
-    if (e.target === dialog && !ui.stale) ui.drawer = '';
-  }}
->
-  <div class="dialog-body">
-    {#if ui.stale}<h2>This workspace changed in another tab</h2>
-      <p>Reload the latest version before continuing.</p>
-      <button class="primary" onclick={() => location.reload()}>Reload workspace</button>
-    {:else if ui.drawer}
-      <div class="row dialog-heading">
-        <h2>{ui.drawer === 'Review' ? ui.item : ui.drawer}</h2>
-        <button class="icon push" aria-label="Close panel" onclick={() => (ui.drawer = '')}>
-          <X />
-        </button>
-      </div>
-      {#if ui.drawer === 'Inbox'}<Decisions {ui} />
-      {:else if ui.drawer === 'Review'}{#key ui.item}<Review {ui} />{/key}
-      {:else if ui.drawer === 'Search'}
-        <input
-          type="search"
-          placeholder="Find an issue, project or page…"
-          aria-label="Search workspace"
-          bind:value={query}
-        />
-        <div class="results">
-          {#each ui.data.projects.filter((p) => p.name.toLowerCase().includes(query.toLowerCase())) as p}
-            <button class="line" onclick={() => ui.go('Project', p.key)}>
-              <Layers />{p.name}<small class="push">Project</small>
-            </button>
-          {/each}
-          {#each ui.data.issues.filter((i) => (i.key + ' ' + i.title + ' ' + i.artifact)
-              .toLowerCase()
-              .includes(query.toLowerCase())) as i}
-            <button class="line" onclick={() => ui.review(i.key)}>
-              <small>{i.key}</small>{i.title}
-            </button>
-          {/each}
-          {#each [...groups.flatMap((g) => Object.keys(g.items)), 'Settings'].filter((n) => n
-              .toLowerCase()
-              .includes(query.toLowerCase())) as n}
-            <button class="line" onclick={() => ui.go(n)}><ChevronRight />{n}</button>
-          {/each}
-        </div>
-      {:else}{#key ui.drawer}<Editor {ui} />{/key}{/if}
-    {/if}
-  </div>
-</dialog>
-{#if ui.notice}<div class="toast" role="status">{ui.notice}</div>{/if}
 
-<style>
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 14px clamp(16px, 3vw, 54px) 0;
-    padding: 12px 16px;
-    border-radius: 12px;
-    border: 1px solid #6b4e2b;
-    background: #281f16;
-    color: #ffe3ba;
-    font-size: 13px;
-  }
-  .banner.info {
-    border-color: var(--line);
-    background: transparent;
-    color: var(--text);
-  }
-</style>
+{#snippet heading(title: string)}
+  <div class="mb-5 flex items-center gap-2.5">
+    <h2 class="text-[17px]">{title}</h2>
+    <Button
+      variant="ghost"
+      size="icon"
+      class="ml-auto"
+      aria-label="Close panel"
+      onclick={() => (ui.drawer = '')}
+    >
+      <X />
+    </Button>
+  </div>
+{/snippet}
+
+<!-- One modal root: Inbox and issue review slide in from the right, everything else is centred.
+     Switching between them swaps the content in place, so only one dialog exists at a time. -->
+<Dialog.Root open={side || centred} onOpenChange={dismiss}>
+  {#if side}
+    <Sheet.Content
+      bind:ref={sheetPanel}
+      side="right"
+      showCloseButton={false}
+      aria-label={ui.drawer}
+      class={cn(
+        'block w-full gap-0 overflow-y-auto bg-card p-4 sm:p-6',
+        ui.drawer === 'Review' ? 'sm:max-w-190 has-[.wide]:sm:max-w-none' : 'sm:max-w-112',
+      )}
+    >
+      {@render heading(ui.drawer === 'Review' ? ui.item : ui.drawer)}
+      {#if ui.drawer === 'Inbox'}<Decisions {ui} />
+      {:else}{#key ui.item}<Review {ui} />{/key}{/if}
+    </Sheet.Content>
+  {:else}
+    <Dialog.Content
+      bind:ref={dialogPanel}
+      showCloseButton={false}
+      aria-label={ui.drawer || 'Refresh required'}
+      escapeKeydownBehavior={ui.stale ? 'ignore' : 'close'}
+      interactOutsideBehavior={ui.stale ? 'ignore' : 'close'}
+      class="block max-h-[92dvh] gap-0 overflow-y-auto bg-card p-4 sm:max-w-128 sm:p-6"
+    >
+      {#if ui.stale}<h2 class="text-lg">This workspace changed in another tab</h2>
+        <p class="my-3 text-muted-foreground">Reload the latest version before continuing.</p>
+        <Button onclick={() => location.reload()}>Reload workspace</Button>
+      {:else if centred}
+        {@render heading(ui.drawer)}
+        {#if ui.drawer === 'Search'}
+          <Input
+            type="search"
+            placeholder="Find an issue, project or page…"
+            aria-label="Search workspace"
+            bind:value={query}
+          />
+          <div class="mt-2 max-h-[55vh] overflow-auto">
+            {#each ui.data.projects.filter((p) => p.name
+                .toLowerCase()
+                .includes(query.toLowerCase())) as p}
+              <ListRow onclick={() => ui.go('Project', p.key)}>
+                <Layers />{p.name}<small class="ml-auto">Project</small>
+              </ListRow>
+            {/each}
+            {#each ui.data.issues.filter((i) => (i.key + ' ' + i.title + ' ' + i.artifact)
+                .toLowerCase()
+                .includes(query.toLowerCase())) as i}
+              <ListRow onclick={() => ui.review(i.key)}>
+                <small>{i.key}</small>{i.title}
+              </ListRow>
+            {/each}
+            {#each [...groups.flatMap((g) => Object.keys(g.items)), 'Settings'].filter((n) => n
+                .toLowerCase()
+                .includes(query.toLowerCase())) as n}
+              <ListRow onclick={() => ui.go(n)}><ChevronRight />{n}</ListRow>
+            {/each}
+          </div>
+        {:else}{#key ui.drawer}<Editor {ui} />{/key}{/if}
+      {/if}
+    </Dialog.Content>
+  {/if}
+</Dialog.Root>
+{#if ui.notice}<div
+    class="fixed bottom-7 left-1/2 z-[60] -translate-x-1/2 rounded-xl border border-ocean-800 bg-neutral-800 px-5 py-3 text-[13px] text-foreground shadow-2xl animate-in fade-in-0 slide-in-from-bottom-2"
+    role="status"
+  >
+    {ui.notice}
+  </div>{/if}

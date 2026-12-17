@@ -3,6 +3,15 @@
   import { priorities } from './fixtures';
   import { newIdempotencyKey } from './dataSource';
   import { untrack } from 'svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Input } from '#lib/components/ui/input/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Textarea } from '#lib/components/ui/textarea/index.ts';
+  import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
+  import Notice from '#lib/components/Notice.svelte';
+
+  const field = 'grid min-w-0 flex-1 gap-2 text-[13px] text-neutral-300';
+  const hint = 'text-xs text-muted-foreground';
 
   let { ui }: { ui: Workspace } = $props();
   const kind = untrack(() => ui.drawer);
@@ -114,75 +123,82 @@
 </script>
 
 <form
-  class="stack"
+  class="flex flex-col gap-4"
   onsubmit={(e) => {
     e.preventDefault();
     void submit();
   }}
 >
-  <label>{label}<input required disabled={ui.busy} bind:value={title} /></label>
+  <Label class={field}>{label}<Input required disabled={ui.busy} bind:value={title} /></Label>
   {#if kind === 'New project'}
-    <label>
-      Project key<input
+    <Label class={field}>
+      Project key<Input
         placeholder="WEB"
         autocapitalize="characters"
-        maxlength="10"
+        maxlength={10}
         disabled={ui.busy}
         bind:value={key}
       />
-    </label>
-    <small>The key prefixes issue identifiers and cannot be changed later.</small>
+    </Label>
+    <small class={hint}>The key prefixes issue identifiers and cannot be changed later.</small>
   {:else if kind !== 'New epic' && kind !== 'Edit epic'}
-    <div class="row">
-      <label class="grow">
-        Project<select
+    <div class="flex flex-wrap gap-3">
+      <Label class={field}>
+        Project<NativeSelect
+          class="w-full"
           disabled={!!parent || ui.busy}
           bind:value={project}
           onchange={() => (epicId = '')}
         >
-          {#each ui.data.projects.filter((p) => !p.archivedAt || p.key === project) as p}<option
+          {#each ui.data.projects.filter((p) => !p.archivedAt || p.key === project) as p}<NativeSelectOption
               value={p.key}
             >
               {p.name}
-            </option>{/each}
-        </select>
-      </label>
-      {#if !parent}<label class="grow">
-          Epic<select disabled={ui.busy} bind:value={epicId}>
-            <option value="">None</option>{#each epics as e (e.id)}<option value={e.id}>
+            </NativeSelectOption>{/each}
+        </NativeSelect>
+      </Label>
+      {#if !parent}<Label class={field}>
+          Epic<NativeSelect class="w-full" disabled={ui.busy} bind:value={epicId}>
+            <NativeSelectOption value="">
+              None
+            </NativeSelectOption>{#each epics as e (e.id)}<NativeSelectOption value={e.id}>
                 {e.title}
-              </option>{/each}
-          </select>
-        </label>{/if}
+              </NativeSelectOption>{/each}
+          </NativeSelect>
+        </Label>{/if}
     </div>
-    {#if parent}<small>
+    {#if parent}<small class={hint}>
         Subissues belong to the same epic as {parent}.
       </small>{/if}
-    <div class="row">
-      <label class="grow">
-        Assignee<select disabled={ui.busy} bind:value={agent}>
-          <option value="">Unassigned</option>{#each ui.data.agents as a}<option>{a.name}</option>{/each}
-        </select>
-      </label>
-      <label class="grow">
-        Priority<select disabled={ui.busy} bind:value={priority}>
-          {#each priorities as p}<option>{p}</option>{/each}
-        </select>
-      </label>
+    <div class="flex flex-wrap gap-3">
+      <Label class={field}>
+        Assignee<NativeSelect class="w-full" disabled={ui.busy} bind:value={agent}>
+          <NativeSelectOption value="">
+            Unassigned
+          </NativeSelectOption>{#each ui.data.agents as a}<NativeSelectOption>
+              {a.name}
+            </NativeSelectOption>{/each}
+        </NativeSelect>
+      </Label>
+      <Label class={field}>
+        Priority<NativeSelect class="w-full" disabled={ui.busy} bind:value={priority}>
+          {#each priorities as p}<NativeSelectOption>{p}</NativeSelectOption>{/each}
+        </NativeSelect>
+      </Label>
     </div>
     {#if ui.isHttp && agent}
-      <small>
+      <small class={hint}>
         Issue starts in Backlog. Authorize or assign {agent} in the issue view to start a run.
       </small>
     {/if}
-    <label>Acceptance criteria<input disabled={ui.busy} bind:value={criteria} /></label>
+    <Label class={field}>Acceptance criteria<Input disabled={ui.busy} bind:value={criteria} /></Label>
   {/if}
-  <label>
-    Description<textarea disabled={ui.busy} bind:value={description}></textarea>
-  </label>
-  {#if error}<p role="alert">{error}</p>{/if}
+  <Label class={field}>
+    Description<Textarea disabled={ui.busy} bind:value={description} />
+  </Label>
+  {#if error}<Notice tone="danger" role="alert">{error}</Notice>{/if}
   <!-- The name stays stable while a request is pending; aria-busy announces progress instead. -->
-  <button class="primary" disabled={!title.trim() || ui.busy} aria-busy={ui.busy}>
+  <Button type="submit" size="lg" disabled={!title.trim() || ui.busy} aria-busy={ui.busy}>
     {action}
-  </button>
+  </Button>
 </form>

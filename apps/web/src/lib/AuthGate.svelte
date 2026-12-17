@@ -4,6 +4,7 @@
   import AuthScreen from './AuthScreen.svelte';
   import { AuthError, getSession, UNAUTHENTICATED_EVENT, type SessionState } from './auth';
   import type { DataSource } from './dataSource';
+  import { Button } from '#lib/components/ui/button/index.ts';
 
   let { source }: { source: DataSource } = $props();
   let session = $state<SessionState | null>(null);
@@ -46,20 +47,11 @@
 {:else if session && !session.authenticated}
   <AuthScreen setupRequired={session.setupRequired} onSignedIn={probe} />
 {:else if failure}
-  <div class="gate" role="alert">
+  <div
+    class="grid min-h-screen place-content-center justify-items-center gap-3 bg-background text-foreground"
+    role="alert"
+  >
     <p>{failure}</p>
-    <button class="secondary" onclick={probe}>Retry</button>
+    <Button variant="outline" onclick={probe}>Retry</Button>
   </div>
 {/if}
-
-<style>
-  .gate {
-    min-height: 100vh;
-    display: grid;
-    place-content: center;
-    gap: 12px;
-    justify-items: center;
-    background: var(--base);
-    color: var(--text);
-  }
-</style>

@@ -11,11 +11,18 @@
     ArrowLeft,
     Plus,
     X,
+    MessagesSquare,
   } from '@lucide/svelte';
   import type { Workspace } from './workspace.svelte';
   import Ocean from './Ocean.svelte';
   import Butterfly from './Butterfly.svelte';
   import Mark from './Mark.svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import * as InputGroup from '#lib/components/ui/input-group/index.ts';
+  import * as Empty from '#lib/components/ui/empty/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import { cn } from '#lib/utils.ts';
 
   let { ui }: { ui: Workspace } = $props();
   let greeting = $state('Welcome back');
@@ -24,6 +31,10 @@
   let file = $state('');
   let messages = $state<HTMLDivElement>()!;
   const home = $derived(ui.view === 'Home');
+  const entry =
+    'flex w-full cursor-pointer items-center gap-3 rounded-lg px-0.5 py-2 text-left text-sm font-[450] tracking-tight transition-colors hover:bg-muted/40 sm:py-2.5';
+  const meta = 'mt-1 block text-xs font-normal text-muted-foreground';
+  const quiet = 'my-2.5 text-muted-foreground';
   const coordinatorName = $derived(ui.data.coordinatorName || 'Shorekeeper');
   const unloadedText = $derived(ui.loadError ? 'Unavailable until the local API responds.' : 'Loading…');
   const canCompose = $derived(
@@ -74,92 +85,165 @@
   });
 </script>
 
-<div class:landing={home} class="center">
+<div
+  class={cn(
+    'relative isolate flex min-h-full justify-center',
+    home
+      ? 'items-center overflow-clip px-5 pt-2.5 pb-20 sm:px-6 sm:pb-[max(90px,13vh)]'
+      : 'px-4 py-[4vh] sm:px-6',
+  )}
+>
   {#if home && ui.data.showWaves}<Ocean />{/if}
-  <div class="hub">
+  <div class={cn('z-[1] w-full min-w-0', home ? 'max-w-170' : 'flex max-w-180 flex-col')}>
     {#if home}
       <Butterfly />
-      <h1>{greeting}{ownerGreeting}<span>.</span></h1>
+      <h1
+        class="mt-1.5 mb-6 text-center text-[clamp(28px,3vw,38px)] leading-[1.15] font-[490] tracking-[-0.04em] sm:mt-3.5 sm:mb-8"
+      >
+        {greeting}{ownerGreeting}<span class="text-primary">.</span>
+      </h1>
     {:else}
-      <div class="row">
-        <button class="icon" aria-label="Return Home" onclick={() => ui.go('Home')}>
+      <div class="flex items-center gap-2 border-b border-border/60 pb-3">
+        <Button variant="ghost" size="icon" aria-label="Return Home" onclick={() => ui.go('Home')}>
           <ArrowLeft />
-        </button>
-        <h2>{ui.chat.title}</h2>
-        <button class="secondary push" onclick={() => (history = !history)}><History />History</button>
+        </Button>
+        <h2 class="min-w-0 truncate text-[19px]">{ui.chat.title}</h2>
+        <Button
+          variant="outline"
+          class="ml-auto"
+          aria-pressed={history}
+          onclick={() => (history = !history)}
+        >
+          <History />History
+        </Button>
       </div>
       {#if history}
-        <div class="stack history">
-          {#each ui.data.threads as t}<button
-              class="line"
+        <div class="h-[calc(100dvh-360px)] min-h-60 overflow-auto px-1.5 py-4">
+          {#each ui.data.threads as t}<ListRow
               onclick={() => {
                 ui.go('Conversation', t.id);
                 history = false;
               }}
             >
-              {t.title}<small class="push">{t.archived ? 'Archived' : t.turns.length + ' turns'}</small>
-            </button>{/each}
+              <MessagesSquare class="text-muted-foreground" />{t.title}<small class="ml-auto">
+                {t.archived ? 'Archived' : t.turns.length + ' turns'}
+              </small>
+            </ListRow>{/each}
         </div>
       {:else}
-        <div class="messages" bind:this={messages}>
+        <div
+          class="flex h-[calc(100dvh-360px)] min-h-60 flex-col gap-1 overflow-auto px-1.5 py-4"
+          bind:this={messages}
+          role="log"
+          aria-label={'Conversation with ' + coordinatorName}
+        >
           {#if linkedDecision}
-            <button class="secondary" onclick={() => ui.inbox(linkedDecision.key)}>
+            <Button variant="outline" class="self-start" onclick={() => ui.inbox(linkedDecision.key)}>
               Return to decision<ChevronRight />
-            </button>
+            </Button>
           {/if}
           {#each ui.chat.turns as turn}
             {#if turn.text}
-              <div class="bubble">{turn.text}</div>
+              <div
+                class="mt-5 mb-1 ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm border border-ocean-800 bg-ocean-900 px-4 py-2.5 whitespace-pre-wrap text-ocean-50 [overflow-wrap:anywhere]"
+              >
+                {turn.text}
+              </div>
               {#if turn.state === 'queued'}
-                <small class="delivery" role="status">
+                <small class="ml-auto text-xs text-muted-foreground" role="status">
                   Waiting to send{turn.error ? ' · ' + turn.error : ''}
                 </small>
               {:else if turn.state === 'delivering'}
-                <small class="delivery" role="status">{coordinatorName} is working on it…</small>
+                <small
+                  class="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground"
+                  role="status"
+                >
+                  <span class="size-1.5 animate-pulse rounded-full bg-primary"></span>{coordinatorName} is
+                  working on it…
+                </small>
               {:else if turn.state === 'failed'}
-                <div class="row delivery failed" role="alert">
-                  <small>Not delivered · {turn.error || 'The coordinator did not answer.'}</small>
-                  {#if !ui.chat.archived}<button class="link" onclick={() => ui.retryMessage(turn)}>
+                <div class="ml-auto flex items-center gap-2 text-destructive" role="alert">
+                  <small class="text-xs">
+                    Not delivered · {turn.error || 'The coordinator did not answer.'}
+                  </small>
+                  {#if !ui.chat.archived}<Button
+                      variant="link"
+                      size="xs"
+                      onclick={() => ui.retryMessage(turn)}
+                    >
                       Retry
-                    </button>{/if}
+                    </Button>{/if}
                 </div>
               {/if}
             {/if}
             {#if turn.reply}
-              <div class="row">
-                <Butterfly mini /><b>{coordinatorName}</b>{#if replyLabel(turn.replyAdapter)}<small>
-                    {replyLabel(turn.replyAdapter)}
-                  </small>{/if}
+              <div class="mt-4 flex items-start gap-3">
+                <span
+                  class="grid size-8 flex-none place-items-center rounded-full border border-border bg-card"
+                  aria-hidden="true"
+                >
+                  <Butterfly mini />
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <b class="text-[13px] font-semibold">{coordinatorName}</b>
+                    {#if replyLabel(turn.replyAdapter)}<Badge variant="mauve">
+                        {replyLabel(turn.replyAdapter)}
+                      </Badge>{/if}
+                  </div>
+                  <p
+                    class="reply mt-1.5 text-[15px] leading-relaxed whitespace-pre-wrap text-foreground"
+                  >
+                    {turn.reply}
+                  </p>
+                </div>
               </div>
-              <p class="reply">{turn.reply}</p>
             {/if}
-            <div class="row wrap">
+            <div class="flex flex-wrap items-center gap-0.5 pl-11 text-muted-foreground">
               {#if !ui.isHttp || (turn.id && turn.reply)}
-                <button class="link" onclick={() => ui.continueInThread(turn)}>
+                <Button variant="ghost" size="xs" onclick={() => ui.continueInThread(turn)}>
                   <CornerDownRight />Continue in thread
-                </button>
+                </Button>
               {/if}
-              <button
-                class="link"
+              <Button
+                variant="ghost"
+                size="xs"
                 onclick={() => {
                   ui.issueDraft = turn.text;
                   ui.drawer = 'New issue';
                 }}
               >
                 <Plus />Create issue
-              </button>
-              <button class="link" onclick={() => ui.inbox(linkedDecision ? linkedDecision.key : '')}>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                onclick={() => ui.inbox(linkedDecision ? linkedDecision.key : '')}
+              >
                 View inbox
-              </button>
+              </Button>
             </div>
-          {:else}<p>Ask what’s ready for review, or check which issues are blocked.</p>{/each}
+          {:else}
+            <Empty.Root class="flex-none">
+              <Empty.Header>
+                <Empty.Media variant="icon"><MessagesSquare /></Empty.Media>
+                <Empty.Title>Start a conversation</Empty.Title>
+                <Empty.Description>
+                  Ask what’s ready for review, or check which issues are blocked.
+                </Empty.Description>
+              </Empty.Header>
+            </Empty.Root>
+          {/each}
         </div>
       {/if}
     {/if}
     {#if !ui.chat.archived}
-      <div class="composer">
-        <textarea
-          rows="2"
+      <InputGroup.Root
+        class="rounded-2xl border-neutral-600 bg-linear-to-br from-neutral-800/95 to-neutral-900/95 shadow-[0_12px_40px_rgb(0_0_0/0.2)] has-[[data-slot=input-group-control]:focus-visible]:border-ocean-500 dark:bg-transparent"
+      >
+        <InputGroup.Textarea
+          rows={2}
+          class="min-h-14 px-4 pt-4 text-base"
           aria-label={'Message ' + coordinatorName}
           disabled={!canCompose}
           {placeholder}
@@ -169,9 +253,17 @@
               e.preventDefault();
               send();
             }
-          }}></textarea>
-        {#if file}<button class="link" onclick={() => (file = '')}>{file} · name only<X /></button>{/if}
-        <div class="row compose-actions">
+          }}
+        />
+        <InputGroup.Addon align="block-end" class="flex-wrap gap-1 px-2.5 pb-2.5">
+          {#if file}<Button
+              variant="link"
+              size="xs"
+              class="w-full justify-start"
+              onclick={() => (file = '')}
+            >
+              {file} · name only<X />
+            </Button>{/if}
           <input
             hidden
             type="file"
@@ -181,270 +273,93 @@
               attach.value = '';
             }}
           />
-          <button class="icon" aria-label="Attach a file name" onclick={() => attach.click()}>
-            <Paperclip size={18} />
-          </button>
-          <span class="divider"></span>
-          <label class="picker">
-            <Layers size={15} />{ui.data.projects.find((p) => p.key === ui.data.context)?.name ||
-              'All projects'}<ChevronDown size={13} />
-            <select aria-label="Project context" bind:value={ui.data.context}>
+          <InputGroup.Button
+            size="icon-sm"
+            aria-label="Attach a file name"
+            onclick={() => attach.click()}
+          >
+            <Paperclip />
+          </InputGroup.Button>
+          <span class="mx-1 h-4 w-px bg-border"></span>
+          <label
+            class="relative flex max-w-[56%] cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 py-1.5 text-[13px] whitespace-nowrap text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-within:outline-2 focus-within:outline-ring"
+          >
+            <Layers class="size-3.5" /><span class="truncate">
+              {ui.data.projects.find((p) => p.key === ui.data.context)?.name || 'All projects'}
+            </span><ChevronDown class="size-3.5" />
+            <select
+              class="absolute inset-0 cursor-pointer opacity-0"
+              aria-label="Project context"
+              bind:value={ui.data.context}
+            >
               <option value="">All projects</option>{#each ui.data.projects as p}<option value={p.key}>
                   {p.name}
                 </option>{/each}
             </select>
           </label>
-          {#if home && ui.chat.turns.length}<button
-              class="icon push"
+          {#if home && ui.chat.turns.length}<InputGroup.Button
+              size="icon-sm"
+              class="ml-auto"
               aria-label="Resume conversation"
               onclick={() => ui.go('Conversation')}
             >
               <History />
-            </button>{/if}
-          <button
-            class="send"
-            class:push={!home || !ui.chat.turns.length}
+            </InputGroup.Button>{/if}
+          <InputGroup.Button
+            size="icon-sm"
+            variant="default"
+            class={cn(
+              'rounded-[11px] shadow-[0_1px_9px_color-mix(in_oklab,var(--color-ocean-500)_25%,transparent)]',
+              (!home || !ui.chat.turns.length) && 'ml-auto',
+            )}
             aria-label="Send message"
             disabled={!canCompose}
             onclick={send}
           >
-            <ArrowUp size={21} />
-          </button>
-        </div>
-      </div>
-    {:else}<button class="secondary" onclick={() => ui.go('Home')}>
+            <ArrowUp class="size-5" />
+          </InputGroup.Button>
+        </InputGroup.Addon>
+      </InputGroup.Root>
+    {:else}<Button variant="outline" onclick={() => ui.go('Home')}>
         Return to primary conversation
-      </button>{/if}
+      </Button>{/if}
     {#if home}
-      <div class="recents">
-        <section>
-          <button class="row caption" onclick={() => ui.go('Artifacts')}>
-            Recent artifacts<ChevronRight />
-          </button>
-          {#each ui.outputs.slice(0, 2) as i}
-            <button class="entry" onclick={() => ui.review(i.key)}>
-              <Mark kind={i.type} /><span>
-                {i.artifact}<small>{ui.projectFor(i.key).name} <em>·</em> v{i.revisions.length}</small>
-              </span>
+      <div class="mx-0.5 mt-6 grid grid-cols-1 gap-5 sm:mx-1.5 sm:mt-9 sm:grid-cols-2 sm:gap-12">
+        {#each [{ label: 'Recent artifacts', open: () => ui.go('Artifacts'), count: 0 }, { label: 'Pending', open: () => ui.inbox(), count: ui.pending.length }] as column, n}
+          <section class="min-w-0">
+            <button
+              class="mb-1.5 flex w-full cursor-pointer items-center gap-2 border-b border-border/70 px-0.5 pb-3 text-sm font-semibold tracking-tight hover:text-white"
+              onclick={column.open}
+            >
+              {column.label}
+              {#if column.count}<Badge variant="secondary">{column.count}</Badge>{/if}
+              <ChevronRight class="ml-auto size-4 text-muted-foreground" />
             </button>
-          {:else}<p>{ui.unloaded ? unloadedText : 'No artifacts yet.'}</p>{/each}
-        </section>
-        <section>
-          <button class="row caption" onclick={() => ui.inbox()}>
-            Pending {#if ui.pending.length}<span>{ui.pending.length}</span>{/if}<ChevronRight />
-          </button>
-          {#each ui.pending.slice(0, 2) as d}
-            <button class="entry" onclick={() => ui.inbox(d.id ?? d.key)}>
-              <Mark kind={d.key} /><span>
-                {d.title}<small>{d.context} <em>·</em> Iteration {d.iteration}</small>
-              </span>
-            </button>
-          {:else}<p>{ui.unloaded ? unloadedText : 'You’re all caught up.'}</p>{/each}
-        </section>
+            {#if n === 0}
+              {#each ui.outputs.slice(0, 2) as i}
+                <button class={entry} onclick={() => ui.review(i.key)}>
+                  <Mark kind={i.type} /><span class="min-w-0">
+                    {i.artifact}<small class={meta}>
+                      {ui.projectFor(i.key).name} <em class="mx-0.5 not-italic">·</em> v{i.revisions
+                        .length}
+                    </small>
+                  </span>
+                </button>
+              {:else}<p class={quiet}>{ui.unloaded ? unloadedText : 'No artifacts yet.'}</p>{/each}
+            {:else}
+              {#each ui.pending.slice(0, 2) as d}
+                <button class={entry} onclick={() => ui.inbox(d.id ?? d.key)}>
+                  <Mark kind={d.key} /><span class="min-w-0">
+                    {d.title}<small class={meta}>
+                      {d.context} <em class="mx-0.5 not-italic">·</em> Iteration {d.iteration}
+                    </small>
+                  </span>
+                </button>
+              {:else}<p class={quiet}>{ui.unloaded ? unloadedText : 'You’re all caught up.'}</p>{/each}
+            {/if}
+          </section>
+        {/each}
       </div>
     {/if}
   </div>
 </div>
-
-<style>
-  .delivery {
-    display: block;
-    color: var(--muted);
-    margin: -4px 0 10px auto;
-    text-align: right;
-  }
-  .delivery.failed {
-    justify-content: flex-end;
-    color: #ff9b9b;
-  }
-  .reply {
-    white-space: pre-wrap;
-  }
-  .center {
-    position: relative;
-    display: flex;
-    justify-content: center;
-    min-height: 100%;
-    padding: 4vh 24px;
-    isolation: isolate;
-  }
-  .landing {
-    overflow: clip;
-    align-items: center;
-    padding: 10px 24px max(90px, 13vh);
-  }
-  .hub {
-    width: min(100%, 680px);
-    z-index: 1;
-    min-width: 0;
-  }
-  .landing h1 {
-    font-size: clamp(28px, 3vw, 38px);
-    font-weight: 490;
-    line-height: 1.15;
-    letter-spacing: -1.55px;
-    text-align: center;
-    margin: 14px 0 32px;
-  }
-  h1 span {
-    color: var(--blue);
-  }
-  .composer {
-    background: linear-gradient(110deg, #161f2bfa, #111925fa);
-    border: 1px solid #354558;
-    border-radius: 20px;
-    box-shadow:
-      0 12px 40px #0003,
-      inset 0 1px #ffffff06;
-    padding: 20px 15px 13px;
-  }
-  .composer:focus-within {
-    border-color: #6495bf;
-    box-shadow: 0 0 0 3px #79baff0a;
-  }
-  .composer textarea {
-    border: 0;
-    outline: none;
-    background: none;
-    display: block;
-    padding: 0 6px;
-    resize: none;
-    font-size: 16px;
-    min-height: 54px;
-  }
-  .compose-actions {
-    gap: 10px;
-    color: #a6b5c7;
-    margin-top: 8px;
-  }
-  .picker {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    margin: 0;
-    padding: 7px;
-    max-width: 56%;
-    overflow: hidden;
-    white-space: nowrap;
-    color: inherit;
-  }
-  .picker select {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-  .picker:focus-within {
-    outline: 2px solid var(--blue);
-  }
-  .send {
-    background: var(--blue);
-    color: #082239;
-    height: 36px;
-    width: 36px;
-    border-radius: 11px;
-    box-shadow: 0 1px 9px #549cff24;
-  }
-  .send:hover {
-    background: #c9ebff;
-    color: #081529;
-  }
-  .recents {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 48px;
-    margin: 36px 6px 0;
-  }
-  .recents section {
-    min-width: 0;
-  }
-  .caption {
-    width: 100%;
-    font-size: 14px;
-    font-weight: 550;
-    letter-spacing: -0.25px;
-    gap: 8px;
-    padding: 4px 2px 12px;
-    border-bottom: 1px solid #ffffff12;
-    border-radius: 0;
-    margin-bottom: 6px;
-  }
-  .caption span {
-    font-size: 11px;
-    background: #1f2936;
-    color: #b9c9d9;
-    padding: 2px 6px;
-    border-radius: 6px;
-  }
-  .caption :global(svg) {
-    margin-left: auto;
-    color: #8291a3;
-    width: 15px;
-  }
-  .entry {
-    display: flex;
-    justify-content: flex-start;
-    padding: 10px 2px;
-    width: 100%;
-    text-align: left;
-    gap: 12px;
-    font-size: 14px;
-    font-weight: 450;
-    letter-spacing: -0.16px;
-  }
-  .entry small {
-    display: block;
-    font-size: 12px;
-    margin-top: 5px;
-    font-weight: 400;
-  }
-  em {
-    margin: 0 3px;
-  }
-  .messages,
-  .history {
-    height: calc(100dvh - 360px);
-    min-height: 240px;
-    overflow: auto;
-    padding: 16px 6px;
-  }
-  .bubble {
-    white-space: pre-wrap;
-    margin: 20px 0 24px auto;
-    background: #1a293a;
-    border-radius: 16px 16px 4px 16px;
-    padding: 12px 16px;
-    width: fit-content;
-    max-width: 85%;
-    overflow-wrap: anywhere;
-  }
-  .messages p {
-    white-space: pre-wrap;
-    color: var(--text);
-    font-size: 15px;
-  }
-  @media (max-width: 620px) {
-    .landing {
-      padding: 10px 20px 80px;
-    }
-    .recents {
-      grid-template-columns: 1fr;
-      gap: 18px;
-      margin: 22px 2px 0;
-    }
-    .entry {
-      padding: 7px 2px;
-    }
-    .landing h1 {
-      margin: 6px 0 24px;
-    }
-    .landing :global(svg:not(.lucide)) {
-      max-width: 100%;
-    }
-    .compose-actions {
-      gap: 4px;
-    }
-  }
-</style>

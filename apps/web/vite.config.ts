@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import adapter from '@sveltejs/adapter-static';
+import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
@@ -45,7 +46,7 @@ function apiProxyTarget(raw: string | undefined): string {
 }
 
 export default defineConfig({
-  plugins: [sveltekit({ adapter: adapter() })],
+  plugins: [tailwindcss(), sveltekit({ adapter: adapter() })],
   server: {
     fs: { allow: [sharedNodeModulesDir()] },
     proxy: { '/api': apiProxyTarget(process.env.BS_ADDR) },

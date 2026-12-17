@@ -67,9 +67,21 @@
   import { newIdempotencyKey } from './dataSource';
   import type { Issue } from './fixtures';
   import type { Workspace } from './workspace.svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import { Input } from '#lib/components/ui/input/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Textarea } from '#lib/components/ui/textarea/index.ts';
+  import * as Card from '#lib/components/ui/card/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import Notice from '#lib/components/Notice.svelte';
 
   let { ui, i, draft = $bindable() }: { ui: Workspace; i: Issue; draft: PlanningDraft } = $props();
 
+  const h3 = 'text-[15px] font-semibold tracking-tight';
+  const text = 'whitespace-pre-wrap [overflow-wrap:anywhere]';
+  const caption = 'text-xs text-muted-foreground';
+  const fieldLabel = 'grid gap-2 text-[13px] text-neutral-300';
   // The server refuses scope and prerequisite edits on archived projects and during a run.
   const archived = $derived(ui.archived(i.key));
   const running = $derived(Boolean(i.activeRun) || (!ui.isHttp && i.state === 'In progress'));
@@ -248,256 +260,218 @@
   }
 </script>
 
-<div class="stack planning">
+<div class="flex min-w-0 flex-col gap-3.5">
   {#if !ui.isHttp}
-    <p class="note" role="note">
+    <Notice role="note">
       Simulated in this browser: scope and prerequisite edits follow the local API’s rules but are kept
       in browser storage only. Nothing is sent to a server.
-    </p>
+    </Notice>
   {/if}
-  {#if lockReason}<p class="note" role="note">{lockReason}</p>{/if}
+  {#if lockReason}<Notice role="note">{lockReason}</Notice>{/if}
 
   {#if effect === 'scope'}
-    <p class="effect" role="status">
+    <Notice tone="neutral" role="status">
       New scope saved. The issue returned to Backlog. Earlier authorization, runs and reviews belong to
       the previous scope and do not complete this one; they stay in history. Nothing was started.
-    </p>
+    </Notice>
   {:else if effect === 'dependencies'}
-    <p class="effect" role="status">
+    <Notice tone="neutral" role="status">
       Prerequisites saved. The title, description and acceptance criteria are unchanged (same scope), but
       the issue returned to Backlog: it needs authorizing again, and a new run must be reviewed and
       accepted before it can be completed. Nothing was assigned or started.
-    </p>
+    </Notice>
   {/if}
 
-  <section class="stack block" aria-label="Current scope">
-    <div class="row wrap">
-      <h3>Current scope</h3>
-      {#if shortScope}<small title={i.scopeId}>scope {shortScope}</small>{/if}
-      <button
-        class="link push"
+  <section class="flex min-w-0 flex-col gap-2" aria-label="Current scope">
+    <div class="flex flex-wrap items-center gap-2.5">
+      <h3 class={h3}>Current scope</h3>
+      {#if shortScope}<small class="font-mono text-xs text-muted-foreground" title={i.scopeId}>
+          scope {shortScope}
+        </small>{/if}
+      <Button
+        variant="link"
+        class="ml-auto"
         disabled={Boolean(lockReason) || ui.busy || draft.editingScope}
         onclick={editScope}
       >
         <Pencil />Edit scope
-      </button>
+      </Button>
     </div>
-    <strong class="text">{i.title}</strong>
-    <div class="stack tight">
-      <small>Description</small>
-      <p class="text">{i.description || 'No description.'}</p>
+    <strong class={text + ' font-medium'}>{i.title}</strong>
+    <div class="flex flex-col gap-1">
+      <small class={caption}>Description</small>
+      <p class={text + ' text-muted-foreground'}>{i.description || 'No description.'}</p>
     </div>
-    <div class="stack tight">
-      <small>Acceptance criteria</small>
-      <p class="text">{i.criteria || 'No acceptance criteria yet.'}</p>
+    <div class="flex flex-col gap-1">
+      <small class={caption}>Acceptance criteria</small>
+      <p class={text + ' text-muted-foreground'}>{i.criteria || 'No acceptance criteria yet.'}</p>
     </div>
     {#if leftReview && accepted}
-      <p class="note" role="note">
+      <Notice role="note">
         Accepted {label(accepted)} is kept in history, but the issue has left review, so that acceptance no
         longer completes the issue. Completion needs a new run whose result is reviewed and accepted.
-      </p>
+      </Notice>
     {:else if earlierAccepted && head}
-      <p class="note" role="note">
+      <Notice role="note">
         {label(earlierAccepted)} was accepted earlier and is kept as history; only the head revision ({label(
           head,
         )}) can complete the issue, once accepted.
-      </p>
+      </Notice>
     {/if}
   </section>
 
   {#if draft.editingScope}
-    <form class="stack panel" aria-label="Edit scope" onsubmit={saveScope}>
-      <p>
-        Saving a changed title, description or acceptance criteria creates a new immutable scope. The
-        issue returns to Backlog, and earlier authorization, runs and reviews no longer count toward
-        completing it. Earlier scopes, revisions and reviews stay in history. Nothing starts
-        automatically.
-      </p>
-      <label>Scope title<input bind:value={draft.title} disabled={ui.busy} /></label>
-      <label>
-        Scope description<textarea bind:value={draft.description} disabled={ui.busy}></textarea>
-      </label>
-      <label>
-        Scope acceptance criteria<textarea bind:value={draft.criteria} disabled={ui.busy}></textarea>
-      </label>
-      {#if !draft.title.trim()}<small>A title is required.</small>{/if}
-      {#if draft.scopeNote}<p class="note">{draft.scopeNote}</p>{/if}
-      <div class="row wrap">
-        <button
-          type="button"
-          class="secondary"
-          disabled={ui.busy}
-          aria-label="Cancel scope edit"
-          onclick={() => {
-            draft.editingScope = false;
-            draft.scopeNote = '';
-          }}
-        >
-          Cancel
-        </button>
-        <button
-          class="primary push"
-          disabled={ui.busy || Boolean(lockReason) || !draft.title.trim() || !scopeDirty}
-        >
-          Save new scope
-        </button>
-      </div>
-    </form>
+    <Card.Root class="gap-4 px-5">
+      <form class="flex flex-col gap-4" aria-label="Edit scope" onsubmit={saveScope}>
+        <p class="text-muted-foreground">
+          Saving a changed title, description or acceptance criteria creates a new immutable scope. The
+          issue returns to Backlog, and earlier authorization, runs and reviews no longer count toward
+          completing it. Earlier scopes, revisions and reviews stay in history. Nothing starts
+          automatically.
+        </p>
+        <Label class={fieldLabel}>
+          Scope title<Input bind:value={draft.title} disabled={ui.busy} />
+        </Label>
+        <Label class={fieldLabel}>
+          Scope description<Textarea bind:value={draft.description} disabled={ui.busy} />
+        </Label>
+        <Label class={fieldLabel}>
+          Scope acceptance criteria<Textarea bind:value={draft.criteria} disabled={ui.busy} />
+        </Label>
+        {#if !draft.title.trim()}<small class="text-xs text-muted-foreground">
+            A title is required.
+          </small>{/if}
+        {#if draft.scopeNote}<Notice>{draft.scopeNote}</Notice>{/if}
+        <div class="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            disabled={ui.busy}
+            aria-label="Cancel scope edit"
+            onclick={() => {
+              draft.editingScope = false;
+              draft.scopeNote = '';
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            class="ml-auto"
+            disabled={ui.busy || Boolean(lockReason) || !draft.title.trim() || !scopeDirty}
+          >
+            Save new scope
+          </Button>
+        </div>
+      </form>
+    </Card.Root>
   {/if}
 
-  <section class="stack block" aria-label="Prerequisites">
-    <div class="row wrap">
-      <h3>Prerequisites</h3>
-      <button
-        class="link push"
+  <section class="flex min-w-0 flex-col gap-2" aria-label="Prerequisites">
+    <div class="flex flex-wrap items-center gap-2.5">
+      <h3 class={h3}>Prerequisites</h3>
+      <Button
+        variant="link"
+        class="ml-auto"
         disabled={Boolean(lockReason) || ui.busy || draft.editingDeps}
         onclick={editDeps}
       >
         <Link2 />Edit prerequisites
-      </button>
+      </Button>
     </div>
     {#if !prerequisites.length}
-      <p>No prerequisites. This issue does not wait on other issues.</p>
+      <p class="text-muted-foreground">No prerequisites. This issue does not wait on other issues.</p>
+    {:else if waiting.length}
+      <Notice>
+        {`Waiting on ${waiting.length} of ${prerequisites.length} prerequisite${prerequisites.length === 1 ? '' : 's'}. Authorizing, starting a run, requesting changes and completing are refused until each is Done.`}
+      </Notice>
     {:else}
-      <p class:waiting={waiting.length > 0}>
-        {waiting.length
-          ? `Waiting on ${waiting.length} of ${prerequisites.length} prerequisite${prerequisites.length === 1 ? '' : 's'}. Authorizing, starting a run, requesting changes and completing are refused until each is Done.`
-          : 'All prerequisites are done.'}
-      </p>
-      {#each prerequisites as p (p.id)}
-        {#if p.issue}
-          {@const target = p.issue}
-          <button class="line" onclick={() => ui.review(target.key)}>
-            <small>{target.key}</small>{target.title}<span
-              class="push chip"
-              class:open={target.state !== 'Done'}
-            >
-              {target.state}
-            </span>
-          </button>
-        {:else}
-          <div class="line">
-            <small>{p.id}</small>Not loaded in this workspace<span class="push chip open">Unknown</span>
-          </div>
-        {/if}
-      {/each}
+      <p class="text-muted-foreground">All prerequisites are done.</p>
     {/if}
-    <small>
+    {#each prerequisites as p (p.id)}
+      {#if p.issue}
+        {@const target = p.issue}
+        <ListRow class="[overflow-wrap:anywhere]" onclick={() => ui.review(target.key)}>
+          <small>{target.key}</small>{target.title}<Badge
+            class="ml-auto"
+            variant={target.state !== 'Done' ? 'warning' : 'secondary'}
+          >
+            {target.state}
+          </Badge>
+        </ListRow>
+      {:else}
+        <ListRow>
+          <small>{p.id}</small>Not loaded in this workspace<Badge class="ml-auto" variant="warning">
+            Unknown
+          </Badge>
+        </ListRow>
+      {/if}
+    {/each}
+    <small class="text-xs text-muted-foreground">
       Prerequisites are explicit. Subissues are not added here; a parent already waits for its open
       subissues before completion.
     </small>
   </section>
 
   {#if draft.editingDeps}
-    <form class="stack panel" aria-label="Edit prerequisites" onsubmit={saveDeps}>
-      <p>
-        Saving prerequisites keeps the current scope but returns the issue to Backlog. Nothing is
-        assigned or started. The server refuses cycles, including ones through subissues.
-      </p>
-      {#if candidates.length}
-        <fieldset class="stack tight options">
-          <legend>Same-project issues</legend>
-          {#each candidates as c (c.id)}
-            <label class="option">
-              <input
-                type="checkbox"
-                checked={draft.selected.includes(c.id)}
-                disabled={ui.busy}
-                onchange={(e) => toggle(c.id, e.currentTarget.checked)}
-              /><span class="grow">{c.key} · {c.title}</span><small>{c.state}</small>
-            </label>
-          {/each}
-        </fieldset>
-      {:else}
-        <p>No other issues in this project.</p>
-      {/if}
-      {#if draft.depsNote}<p class="note">{draft.depsNote}</p>{/if}
-      <div class="row wrap">
-        <button
-          type="button"
-          class="secondary"
-          disabled={ui.busy}
-          aria-label="Cancel prerequisite edit"
-          onclick={() => {
-            draft.editingDeps = false;
-            draft.depsNote = '';
-          }}
-        >
-          Cancel
-        </button>
-        <button class="primary push" disabled={ui.busy || Boolean(lockReason) || !depsDirty}>
-          Save prerequisites
-        </button>
-      </div>
-    </form>
+    <Card.Root class="gap-4 px-5">
+      <form class="flex flex-col gap-4" aria-label="Edit prerequisites" onsubmit={saveDeps}>
+        <p class="text-muted-foreground">
+          Saving prerequisites keeps the current scope but returns the issue to Backlog. Nothing is
+          assigned or started. The server refuses cycles, including ones through subissues.
+        </p>
+        {#if candidates.length}
+          <fieldset class="flex min-w-0 flex-col gap-1">
+            <legend class="mb-1.5 text-[13px] text-neutral-300">Same-project issues</legend>
+            {#each candidates as c (c.id)}
+              <label
+                class="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-1 py-1.5 [overflow-wrap:anywhere] hover:bg-muted/40"
+              >
+                <input
+                  type="checkbox"
+                  class="size-4 accent-(--primary)"
+                  checked={draft.selected.includes(c.id)}
+                  disabled={ui.busy}
+                  onchange={(e) => toggle(c.id, e.currentTarget.checked)}
+                /><span class="min-w-0 flex-1">{c.key} · {c.title}</span><small
+                  class="text-xs text-muted-foreground"
+                >
+                  {c.state}
+                </small>
+              </label>
+            {/each}
+          </fieldset>
+        {:else}
+          <p class="text-muted-foreground">No other issues in this project.</p>
+        {/if}
+        {#if draft.depsNote}<Notice>{draft.depsNote}</Notice>{/if}
+        <div class="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            disabled={ui.busy}
+            aria-label="Cancel prerequisite edit"
+            onclick={() => {
+              draft.editingDeps = false;
+              draft.depsNote = '';
+            }}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" class="ml-auto" disabled={ui.busy || Boolean(lockReason) || !depsDirty}>
+            Save prerequisites
+          </Button>
+        </div>
+      </form>
+    </Card.Root>
   {/if}
 
   {#if requiredBy.length}
-    <section class="stack block" aria-label="Required by">
-      <h3>Required by</h3>
+    <section class="flex min-w-0 flex-col gap-2" aria-label="Required by">
+      <h3 class={h3}>Required by</h3>
       {#each requiredBy as r (r.id)}
-        <button class="line" onclick={() => ui.review(r.key)}>
-          <small>{r.key}</small>{r.title}<span class="push chip">{r.state}</span>
-        </button>
+        <ListRow onclick={() => ui.review(r.key)}>
+          <small>{r.key}</small>{r.title}<Badge class="ml-auto" variant="secondary">{r.state}</Badge>
+        </ListRow>
       {/each}
     </section>
   {/if}
 </div>
-
-<style>
-  .planning {
-    gap: 14px;
-    min-width: 0;
-  }
-  .block {
-    gap: 8px;
-    min-width: 0;
-  }
-  .tight {
-    gap: 4px;
-  }
-  .text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .note,
-  .effect,
-  .waiting {
-    padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    font-size: 13px;
-    overflow-wrap: anywhere;
-  }
-  .waiting,
-  .note {
-    border-color: #6b4e2b;
-    background: #281f16;
-    color: #ffe3ba;
-  }
-  .chip.open {
-    color: #ffe3ba;
-  }
-  fieldset {
-    border: 0;
-    padding: 0;
-    margin: 0;
-    min-width: 0;
-  }
-  legend {
-    font-size: 13px;
-    color: #b5c2d3;
-    margin-bottom: 6px;
-  }
-  .option {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .line {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-</style>

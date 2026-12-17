@@ -18,6 +18,18 @@
   import Evidence from './Evidence.svelte';
   import IssuePlanning, { planningDraft } from './IssuePlanning.svelte';
   import { untrack } from 'svelte';
+  import { Button } from '#lib/components/ui/button/index.ts';
+  import { Badge } from '#lib/components/ui/badge/index.ts';
+  import { Label } from '#lib/components/ui/label/index.ts';
+  import { Textarea } from '#lib/components/ui/textarea/index.ts';
+  import { Progress } from '#lib/components/ui/progress/index.ts';
+  import * as Card from '#lib/components/ui/card/index.ts';
+  import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
+  import ListRow from '#lib/components/ListRow.svelte';
+  import ServerSelect from '#lib/components/ServerSelect.svelte';
+  import PageTabs from '#lib/components/PageTabs.svelte';
+  import Notice from '#lib/components/Notice.svelte';
+  import { cn } from '#lib/utils.ts';
 
   let { ui }: { ui: Workspace } = $props();
   const i = $derived(ui.findOptional(ui.item));
@@ -38,6 +50,7 @@
     children.some((c) => c.state !== 'Done') || Boolean(blockingDecision) || Boolean(i?.blockedReason),
   );
 
+  const h3 = 'text-[15px] font-semibold tracking-tight';
   let comment = $state('');
   // Planning states lead with the current requirements and scope, not an older revision's preview.
   // In review, Done, or a panel opened on a specific revision leads with the evidence.
@@ -217,36 +230,52 @@
   }
 </script>
 
+{#snippet field(label: string, control: import('svelte').Snippet, extra = '')}
+  <div class={cn('grid min-w-0 gap-2', extra)}>
+    <Label class="grid gap-2 text-[13px] text-neutral-300">{label}{@render control()}</Label>
+  </div>
+{/snippet}
+
 {#if !i}
-  <p>Issue not found.</p>
+  <p class="text-muted-foreground">Issue not found.</p>
 {:else}
-  <div class:wide class="stack">
+  <div class={cn('flex flex-col gap-4', wide && 'wide mx-auto max-w-[1130px]')}>
     {#if ui.conflict}
-      <div class="conflict-banner" role="alert">
+      <div
+        class="flex items-center gap-2.5 rounded-xl border border-amber-800 bg-warning-subtle px-3.5 py-3 text-[13px] text-amber-100"
+        role="alert"
+      >
         <span>{ui.conflict}</span>
-        <button
-          class="icon push"
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="ml-auto"
           aria-label="Dismiss conflict notice"
           onclick={() => ui.clearConflict()}
         >
           <X />
-        </button>
+        </Button>
       </div>
     {/if}
-    <div class="row">
-      <h1 class="grow">{i.title}</h1>
-      <button class="icon" aria-label="Toggle full workspace" onclick={() => (wide = !wide)}>
+    <div class="flex items-start gap-2.5">
+      <h1 class="min-w-0 flex-1 text-[22px] leading-snug tracking-[-0.03em]">{i.title}</h1>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Toggle full workspace"
+        onclick={() => (wide = !wide)}
+      >
         {#if wide}<Minimize2 />{:else}<Maximize2 />{/if}
-      </button>
+      </Button>
     </div>
-    <div class="row wrap">
-      <span class="chip blue">{i.state}</span><small>
+    <div class="flex flex-wrap items-center gap-2.5">
+      <Badge variant="info">{i.state}</Badge><small class="text-xs text-muted-foreground">
         {ui.projectFor(i.key).name} · {i.agent || 'Unassigned'}
         {#if ui.isHttp}
           · v{i.version}{/if}
       </small>
-      {#if rev}<select
-          class="push"
+      {#if rev}<NativeSelect
+          class="ml-auto max-w-full"
           aria-label="Revision"
           bind:value={ui.selected}
           onchange={() => {
@@ -256,84 +285,94 @@
             path = '';
           }}
         >
-          {#each i.revisions as v, n}<option value={n}>v{v.number ?? n + 1} · {v.verdict}</option>{/each}
-        </select>{/if}
+          {#each i.revisions as v, n}<NativeSelectOption value={n}>
+              v{v.number ?? n + 1} · {v.verdict}
+            </NativeSelectOption>{/each}
+        </NativeSelect>{/if}
     </div>
 
     {#if archived}
-      <p class="panel" role="note">
+      <Notice tone="neutral" role="note">
         This project is archived. You can still review and complete work; restore it to plan or start
         work.
-      </p>
+      </Notice>
     {/if}
 
     {#if i.activeRun}
-      <div class="panel stack run-panel" role="status" aria-live="polite">
-        <div class="row">
-          <strong>{i.run?.message || 'Fixture run in progress…'}</strong>
-          <small class="push">{i.run?.progress ?? 0}%</small>
+      <Card.Root class="gap-2 px-4 py-4" role="status" aria-live="polite">
+        <div class="flex items-center gap-2.5">
+          <strong class="font-medium">{i.run?.message || 'Fixture run in progress…'}</strong>
+          <small class="ml-auto text-xs text-muted-foreground">{i.run?.progress ?? 0}%</small>
         </div>
-        <progress value={i.run?.progress ?? 0} max="100"></progress>
-        <small>Active runs lock board moves and survive browser refresh.</small>
-      </div>
+        <Progress value={i.run?.progress ?? 0} max={100} class="h-1.5" />
+        <small class="text-xs text-muted-foreground">
+          Active runs lock board moves and survive browser refresh.
+        </small>
+      </Card.Root>
     {/if}
 
-    <div class="tabs">
-      {#each ['Overview', ...(rev ? ['Preview', ...(app ? ['Changes'] : []), 'Files'] : []), 'Discussion', 'Execution'] as t}<button
-          class:active={tab === t}
-          onclick={() => (tab = t)}
-        >
-          {t}
-        </button>{/each}
-    </div>
+    <PageTabs
+      class="my-0"
+      items={[
+        'Overview',
+        ...(rev ? ['Preview', ...(app ? ['Changes'] : []), 'Files'] : []),
+        'Discussion',
+        'Execution',
+      ]}
+      active={tab}
+      onselect={(t) => (tab = t)}
+    />
 
     {#if tab === 'Overview'}
       <IssuePlanning {ui} {i} bind:draft={planning} />
       {#if i.blockedReason}<div>
-          <h3>Blocker</h3>
-          <p>{i.blockedReason}</p>
+          <h3 class={h3}>Blocker</h3>
+          <p class="mt-2 text-muted-foreground">{i.blockedReason}</p>
         </div>{/if}
-      <div class="row">
+      <div class="flex flex-wrap gap-3">
         {#if ui.isHttp}
-          <label class="grow">
-            Assignee<select
+          {#snippet assignee()}<NativeSelect
+              class="w-full"
               disabled={i.activeRun || ['In progress', 'Done'].includes(i.state) || ui.busy || archived}
               bind:value={chosenProfileId}
             >
-              {#each ui.data.agents as a}<option value={a.id ?? a.name}>{a.name}</option>{/each}
-            </select>
-          </label>
-          <label class="grow">
-            Priority<select
+              {#each ui.data.agents as a}<NativeSelectOption value={a.id ?? a.name}>
+                  {a.name}
+                </NativeSelectOption>{/each}
+            </NativeSelect>{/snippet}
+          {#snippet priority()}<ServerSelect
+              class="w-full"
               disabled={ui.busy || archived}
               value={i.priority}
               onchange={(e) => void ui.setPriority(i, e.currentTarget.value)}
             >
               {#each priorities as p}<option value={p}>{p}</option>{/each}
-            </select>
-          </label>
+            </ServerSelect>{/snippet}
+          {@render field('Assignee', assignee, 'flex-1')}
+          {@render field('Priority', priority, 'flex-1')}
         {:else}
-          <label class="grow">
-            Assignee<select
+          {#snippet assignee()}<NativeSelect
+              class="w-full"
               disabled={['In progress', 'In review', 'Done'].includes(i.state) || archived}
               bind:value={i.agent}
             >
-              <option value="">Unassigned</option>{#each ui.data.agents as a}<option>
+              <NativeSelectOption value="">
+                Unassigned
+              </NativeSelectOption>{#each ui.data.agents as a}<NativeSelectOption>
                   {a.name}
-                </option>{/each}
-            </select>
-          </label>
-          <label class="grow">
-            Priority<select disabled={archived} bind:value={i.priority}>
-              {#each priorities as p}<option>{p}</option>{/each}
-            </select>
-          </label>
+                </NativeSelectOption>{/each}
+            </NativeSelect>{/snippet}
+          {#snippet priority()}<NativeSelect class="w-full" disabled={archived} bind:value={i.priority}>
+              {#each priorities as p}<NativeSelectOption>{p}</NativeSelectOption>{/each}
+            </NativeSelect>{/snippet}
+          {@render field('Assignee', assignee, 'flex-1')}
+          {@render field('Priority', priority, 'flex-1')}
         {/if}
       </div>
       {#if !i.parent}
         {@const project = ui.projectFor(i.key)}
-        <label>
-          Epic<select
+        {#snippet epicPicker()}<ServerSelect
+            class="w-full"
             disabled={ui.busy || Boolean(project.archivedAt) || i.activeRun}
             value={i.epicId ?? ''}
             onchange={(e) => {
@@ -345,216 +384,263 @@
           >
             <option value="">None</option>
             {#each project.epics as e (e.id)}<option value={e.id}>{e.title}</option>{/each}
-          </select>
-        </label>
-        {#if children.length}<small>Subissues follow this issue’s epic.</small>{/if}
+          </ServerSelect>{/snippet}
+        {@render field('Epic', epicPicker)}
+        {#if children.length}<small class="text-xs text-muted-foreground">
+            Subissues follow this issue’s epic.
+          </small>{/if}
       {:else if i.epicId}
-        <p class="inherited">Epic · {i.epic} · inherited from {i.parent}</p>
+        <p class="text-muted-foreground">Epic · {i.epic} · inherited from {i.parent}</p>
       {/if}
-      {#if !i.parent}<div class="row">
-          <h3>Subissues</h3>
-          <button
-            class="link push"
+      {#if !i.parent}<div class="flex items-center">
+          <h3 class={h3}>Subissues</h3>
+          <Button
+            variant="link"
+            class="ml-auto"
             disabled={i.state === 'Done' || ui.busy || archived}
             onclick={() => (ui.drawer = 'New subissue')}
           >
             <Plus />Add subissue
-          </button>
+          </Button>
         </div>
-        {#each children as c}<button class="line" onclick={() => ui.review(c.key)}>
-            <small>{c.key}</small>{c.title}<small class="push">{c.state}</small>
-          </button>{/each}
-      {:else}<button class="link" onclick={() => ui.review(i.parent)}>
+        {#each children as c}<ListRow onclick={() => ui.review(c.key)}>
+            <small>{c.key}</small>{c.title}<small class="ml-auto">{c.state}</small>
+          </ListRow>{/each}
+      {:else}<Button variant="link" class="self-start px-0" onclick={() => ui.review(i.parent)}>
           Open parent {i.parent}
-        </button>{/if}
-      {#if decision}<button class="primary" onclick={() => ui.inbox(i.key)}>
+        </Button>{/if}
+      {#if decision}<Button class="self-start" onclick={() => ui.inbox(i.key)}>
           {decision.title}<ArrowRight />
-        </button>{/if}
+        </Button>{/if}
     {:else if tab === 'Preview' && rev}
-      <div class="row wrap">
-        <h3>{i.artifact}</h3>
-        <small>v{rev.number ?? ui.selected + 1} · {rev.author}</small>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h3 class={h3}>{i.artifact}</h3>
+        <small class="text-xs text-muted-foreground">
+          v{rev.number ?? ui.selected + 1} · {rev.author}
+        </small>
         {#if !ui.isHttp && app && latest && rev.verdict === 'Pending' && !compare && !mode}
-          <button class="secondary" aria-pressed={picking} onclick={() => (picking = !picking)}>
+          <Button variant="outline" aria-pressed={picking} onclick={() => (picking = !picking)}>
             <MousePointer2 />{picking ? 'Cancel selection' : 'Select element'}
-          </button>
+          </Button>
         {/if}
-        {#if ui.selected > 0}<button
-            class="secondary push"
+        {#if ui.selected > 0}<Button
+            variant="outline"
+            class="ml-auto"
             onclick={() => {
               picking = false;
               compare = !compare;
             }}
           >
             <Columns2 />{compare ? 'Single view' : 'Compare'}
-          </button>{/if}
+          </Button>{/if}
       </div>
       {#if compare && ui.selected > 0}
-        <div class="comparison">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {#each [ui.selected - 1, ui.selected] as index}
             {@const comparedRev = i.revisions[index]}
-            <div class="stack compare-col">
-              <div class="row">
-                <strong>v{comparedRev?.number ?? index + 1}</strong>
-                <small class="push">{comparedRev?.verdict}</small>
+            <div class="flex min-w-0 flex-col gap-2.5">
+              <div class="flex items-center">
+                <strong class="font-semibold">v{comparedRev?.number ?? index + 1}</strong>
+                <small class="ml-auto text-xs text-muted-foreground">{comparedRev?.verdict}</small>
               </div>
               <Evidence issue={i} {index} />
-              <small>{comparedRev?.detail}</small>
+              <small class="text-xs text-muted-foreground">{comparedRev?.detail}</small>
               {#each feedbackNotes(comparedRev) as note}
-                <p class="feedback-note">Feedback on v{comparedRev?.number ?? index + 1} · {note}</p>
+                <Notice tone="neutral">Feedback on v{comparedRev?.number ?? index + 1} · {note}</Notice>
               {/each}
             </div>
           {/each}
         </div>
       {:else if !hasApiFiles && app && (!latest || rev.verdict !== 'Pending' || i.state !== 'In review') && !recheck}
-        <div class="panel">
-          <h3>Preview stopped</h3>
-          <p>Version {ui.selected + 1} is retained for rechecks.</p>
-          <button class="secondary" onclick={() => (recheck = true)}><Play />Restart preview</button>
-        </div>
+        <Card.Root class="gap-2 px-5">
+          <h3 class={h3}>Preview stopped</h3>
+          <p class="text-muted-foreground">Version {ui.selected + 1} is retained for rechecks.</p>
+          <Button variant="outline" class="self-start" onclick={() => (recheck = true)}>
+            <Play />Restart preview
+          </Button>
+        </Card.Root>
       {:else}
         <Evidence issue={i} index={ui.selected} annotate={picking ? annotate : undefined} />
-        {#if recheck}<button class="link" onclick={() => (recheck = false)}>
+        {#if recheck}<Button variant="link" class="self-start px-0" onclick={() => (recheck = false)}>
             <Square />Stop recheck
-          </button>{/if}
+          </Button>{/if}
       {/if}
       {#each feedbackNotes(rev) as note}
-        <p class="feedback-note">Feedback on v{rev.number ?? ui.selected + 1} · {note}</p>
+        <Notice tone="neutral">Feedback on v{rev.number ?? ui.selected + 1} · {note}</Notice>
       {/each}
       {#if rev.verdict === 'Accepted' && !latest}
-        <p class="feedback-note" role="note">
+        <Notice tone="neutral" role="note">
           Earlier revision, kept as history. Only the head revision’s review counts toward completing the
           issue.
-        </p>
+        </Notice>
       {:else if rev.verdict === 'Accepted' && !['In review', 'Done'].includes(i.state)}
-        <p class="feedback-note" role="note">
+        <Notice tone="neutral" role="note">
           Accepted before the issue left review. Kept as history; it no longer completes the issue — a
           new run must be reviewed and accepted.
-        </p>
+        </Notice>
       {/if}
     {:else if tab === 'Discussion'}
       {#if ui.isHttp && rev?.reviews?.length}
         {#each rev.reviews as r}
-          <div class="panel">
-            <div class="row"><b>{r.author}</b><small class="push">{r.verdict}</small></div>
-            <p>{r.feedback || 'Accepted revision.'}</p>
-          </div>
+          <Card.Root class="gap-2 px-5 py-4">
+            <div class="flex items-center gap-2">
+              <b class="font-semibold">{r.author}</b><small
+                class="ml-auto text-xs text-muted-foreground"
+              >
+                {r.verdict}
+              </small>
+            </div>
+            <p class="text-muted-foreground">{r.feedback || 'Accepted revision.'}</p>
+          </Card.Root>
         {/each}
       {:else}
         {#each i.comments as message}
-          <div class="panel">
-            <div class="row"><b>{message.from}</b><ArrowRight /><small>{message.to}</small></div>
-            <p>{message.text}</p>
-          </div>
-        {:else}<p>No comments yet. Messages here stay on this issue.</p>{/each}
+          <Card.Root class="gap-2 px-5 py-4">
+            <div class="flex items-center gap-2">
+              <b class="font-semibold">{message.from}</b><ArrowRight
+                class="text-muted-foreground"
+              /><small class="text-xs text-muted-foreground">{message.to}</small>
+            </div>
+            <p class="text-muted-foreground">{message.text}</p>
+          </Card.Root>
+        {:else}<p class="text-muted-foreground">
+            No comments yet. Messages here stay on this issue.
+          </p>{/each}
       {/if}
       {#if !ui.isHttp || (rev && latest && i.state === 'In review')}
-        <form class="stack" onsubmit={submitComment}>
-          <label>
-            Comment<textarea placeholder="Leave a note for the next iteration…" bind:value={comment}
-            ></textarea>
-          </label>
-          <button class="secondary push" disabled={!comment.trim() || ui.busy}>Add comment</button>
+        <form class="flex flex-col gap-3" onsubmit={submitComment}>
+          <Label class="grid gap-2 text-[13px] text-neutral-300">
+            Comment<Textarea placeholder="Leave a note for the next iteration…" bind:value={comment} />
+          </Label>
+          <Button type="submit" variant="outline" class="ml-auto" disabled={!comment.trim() || ui.busy}>
+            Add comment
+          </Button>
         </form>
       {/if}
     {:else if tab === 'Changes'}
       {#if ui.isHttp && rev}
-        <h3>
+        <h3 class={h3}>
           {rev.files?.[0]?.name || 'index.html'} · {ui.selected
             ? `v${i.revisions[ui.selected - 1]?.number ?? ui.selected}`
             : 'Initial'} → v{rev.number ?? ui.selected + 1}
         </h3>
         {#if apiDiffLoading}
-          <p>Loading diff…</p>
+          <p class="text-muted-foreground">Loading diff…</p>
         {:else if apiDiff.length}
-          <pre class="diff">{#each apiDiff as line}<span class={line.kind}
+          <pre class="diff">{#each apiDiff as line}<span
+                class={line.kind === 'add'
+                  ? 'text-success'
+                  : line.kind === 'remove'
+                    ? 'text-red-300'
+                    : ''}
                 >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '− ' : '  '}{line.text}</span
               >{'\n'}{/each}</pre>
         {:else}
-          <p>{rev.detail}</p>
+          <p class="text-muted-foreground">{rev.detail}</p>
         {/if}
       {:else}
-        <h3>src/sidebar.css · {ui.selected ? 'Previous revision' : 'Base'} → v{ui.selected + 1}</h3>
-        <pre><span style="color:#ffadb9">− width: {ui.selected ? '26' : '30'}%;</span>{'\n'}<span
-            style="color:var(--green)">+ width: {ui.selected ? '12' : '26'}%;</span
+        <h3 class={h3}>
+          src/sidebar.css · {ui.selected ? 'Previous revision' : 'Base'} → v{ui.selected + 1}
+        </h3>
+        <pre><span class="text-red-300">− width: {ui.selected ? '26' : '30'}%;</span>{'\n'}<span
+            class="text-success">+ width: {ui.selected ? '12' : '26'}%;</span
           ></pre>
-        <small>4 sample checks passed · Type checks, layout, keyboard access and navigation</small>
+        <small class="text-xs text-muted-foreground">
+          4 sample checks passed · Type checks, layout, keyboard access and navigation
+        </small>
       {/if}
     {:else if tab === 'Files'}
       {#if hasApiFiles && rev?.files}
-        <div class="row wrap">
-          {#each rev.files as f}<button
-              class="secondary"
-              class:chosen={(activeApiFile?.name ?? '') === f.name}
+        <div class="flex flex-wrap gap-2">
+          {#each rev.files as f}<Button
+              variant={(activeApiFile?.name ?? '') === f.name ? 'secondary' : 'outline'}
+              class={cn((activeApiFile?.name ?? '') === f.name && 'chosen ring-1 ring-primary/50')}
               onclick={() => (path = f.name)}
             >
               {f.name}
-            </button>{/each}
+            </Button>{/each}
         </div>
         {#if activeApiFile}
-          <small>{activeApiFile.mediaType} · sha256:{activeApiFile.digest.slice(0, 16)}</small>
+          <small class="text-xs text-muted-foreground">
+            {activeApiFile.mediaType} · sha256:{activeApiFile.digest.slice(0, 16)}
+          </small>
           {#if apiFileLoading}
-            <p>Loading file…</p>
+            <p class="text-muted-foreground">Loading file…</p>
           {:else}
             <pre>{apiFileText}</pre>
           {/if}
-          <a class="secondary" download={activeApiFile.name} href={activeApiFile.url}>
+          <Button
+            variant="outline"
+            class="self-start"
+            download={activeApiFile.name}
+            href={activeApiFile.url}
+          >
             <Download />Download file
-          </a>
+          </Button>
         {/if}
       {:else}
-        <div class="row wrap">
-          {#each localFiles as f}<button
-              class="secondary"
-              class:chosen={(path || localFiles[0]) === f}
+        <div class="flex flex-wrap gap-2">
+          {#each localFiles as f}<Button
+              variant={(path || localFiles[0]) === f ? 'secondary' : 'outline'}
+              class={cn((path || localFiles[0]) === f && 'chosen ring-1 ring-primary/50')}
               onclick={() => (path = f)}
             >
               {f}
-            </button>{/each}
+            </Button>{/each}
         </div>
         <pre>{localContent}</pre>
-        <a
-          class="secondary"
+        <Button
+          variant="outline"
+          class="self-start"
           download={(path || localFiles[0]).split('/').pop()}
           href={'data:text/plain;charset=utf-8,' + encodeURIComponent(localContent)}
         >
           <Download />Download file
-        </a>
+        </Button>
       {/if}
     {:else}
-      <div>
+      <div class="flex flex-col gap-2">
         {#if children.length}
-          <h3>Assembly · {i.agent || 'Unassigned'}</h3>
-          <p>
+          <h3 class={h3}>Assembly · {i.agent || 'Unassigned'}</h3>
+          <p class="text-muted-foreground">
             {children.filter((c) => c.state === 'Done').length} of {children.length} contributions ready. The
             lead integrates and tests the combined result.
           </p>
           {#each children as child}
-            <button class="line" onclick={() => ui.review(child.key)}>
-              <small>{child.key}</small>{child.agent || 'Unassigned'}<span class="push chip blue">
+            <ListRow onclick={() => ui.review(child.key)}>
+              <small>{child.key}</small>{child.agent || 'Unassigned'}<Badge
+                variant="info"
+                class="ml-auto"
+              >
                 {child.state === 'Done' ? 'Returned' : child.state}
-              </span>
-            </button>
+              </Badge>
+            </ListRow>
           {/each}
-          <br />
+          <div class="h-3"></div>
         {/if}
-        <h3>Run history</h3>
-        <p>
+        <h3 class={h3}>Run history</h3>
+        <p class="text-muted-foreground">
           {ui.isHttp
             ? 'Recorded revision and review history · Local fixtures only'
             : 'Simulated events · Local fixtures only'}
         </p>
-        {#each i.events as event}<div class="line">{event}</div>{:else}<small>
+        {#each i.events as event}<ListRow>{event}</ListRow>{:else}<small
+            class="text-xs text-muted-foreground"
+          >
             No execution events.
           </small>{/each}
-        {#if !ui.isHttp && rev}<details>
+        {#if !ui.isHttp && rev}<details class="mt-4">
             <summary>Tool output · v{ui.selected + 1}</summary>
-            <pre>{app ? '$ npm test\n4 sample checks passed' : '$ read fixture\n' + rev.detail}</pre>
+            <pre class="mt-3">{app
+                ? '$ npm test\n4 sample checks passed'
+                : '$ read fixture\n' + rev.detail}</pre>
           </details>{/if}
       </div>
     {/if}
 
-    <div class="actions stack">
+    <div
+      class="mt-2 flex flex-col gap-3 border-t pt-4.5 [&_small]:text-xs [&_small]:text-muted-foreground"
+    >
       {#if waitingOn.length && ['Backlog', 'Todo', 'Blocked', 'In review'].includes(i.state)}
         <small role="note">
           Waiting on {waitingOn.map((p) => p.issue?.key ?? p.id).join(', ')}. The server refuses to
@@ -562,26 +648,33 @@
         </small>
       {/if}
       {#if i.state === 'Backlog'}
-        <div class="row wrap">
-          <button class="primary" disabled={ui.busy || archived} onclick={() => void ui.move(i, 'Todo')}>
+        <div class="flex flex-wrap gap-2.5">
+          <Button size="lg" disabled={ui.busy || archived} onclick={() => void ui.move(i, 'Todo')}>
             Authorize and queue
-          </button>
+          </Button>
           {#if ui.isHttp && selectedProfile}
-            <button class="secondary" disabled={ui.busy || archived} onclick={run}>
+            <Button size="lg" variant="outline" disabled={ui.busy || archived} onclick={run}>
               <Play />Assign {selectedProfile.name} and start
-            </button>
+            </Button>
           {/if}
         </div>
       {:else if i.state === 'Todo'}
-        {#if !ui.isHttp && !i.agent}<p>Choose an assignee in Overview to begin.</p>{/if}
+        {#if !ui.isHttp && !i.agent}<p class="text-muted-foreground">
+            Choose an assignee in Overview to begin.
+          </p>{/if}
         {#if ui.isHttp}
-          <button class="primary" disabled={!selectedProfile || ui.busy || archived} onclick={run}>
+          <Button
+            size="lg"
+            class="self-start"
+            disabled={!selectedProfile || ui.busy || archived}
+            onclick={run}
+          >
             <Play />Assign {selectedProfile?.name || 'specialist'} and start run
-          </button>
+          </Button>
         {:else}
-          <button class="primary" disabled={!i.agent || ui.busy || archived} onclick={run}>
+          <Button size="lg" class="self-start" disabled={!i.agent || ui.busy || archived} onclick={run}>
             <Play />Start {i.revisions.length ? 'next iteration' : 'simulated run'}
-          </button>
+          </Button>
         {/if}
       {:else if i.state === 'In progress'}
         {#if ui.isHttp}
@@ -591,9 +684,10 @@
               : 'Waiting for fixture run to finish…'}
           </small>
         {:else}
-          <div class="row wrap">
-            <button
-              class="secondary"
+          <div class="flex flex-wrap gap-2.5">
+            <Button
+              size="lg"
+              variant="outline"
               disabled={ui.busy || archived}
               onclick={() => {
                 i.state = 'Todo';
@@ -601,9 +695,9 @@
               }}
             >
               Stop run
-            </button><button class="primary push" disabled={incomplete || ui.busy} onclick={submit}>
+            </Button><Button size="lg" class="ml-auto" disabled={incomplete || ui.busy} onclick={submit}>
               Submit sample result
-            </button>
+            </Button>
           </div>
           {#if incomplete}<small>
               Resolve outstanding decisions and subissues before submission.
@@ -611,12 +705,12 @@
         {/if}
       {:else if i.state === 'In review' && rev && latest}
         {#if rev.verdict === 'Accepted'}
-          <div class="row wrap">
-            <span class="row" style="color:var(--green)">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <span class="flex items-center gap-1.5 text-success">
               <Check />Accepted v{rev.number ?? ui.selected + 1}
-            </span><button class="primary push" disabled={incomplete || ui.busy} onclick={complete}>
+            </span><Button size="lg" class="ml-auto" disabled={incomplete || ui.busy} onclick={complete}>
               Complete issue
-            </button>
+            </Button>
           </div>
           <small>
             {incomplete
@@ -625,37 +719,52 @@
           </small>
         {:else if rev.verdict === 'Rejected'}
           {#if ui.isHttp}
-            <button class="secondary" disabled={!selectedProfile || ui.busy || archived} onclick={run}>
+            <Button
+              size="lg"
+              variant="outline"
+              class="self-start"
+              disabled={!selectedProfile || ui.busy || archived}
+              onclick={run}
+            >
               <Play />Start another attempt
-            </button>
+            </Button>
           {:else}
-            <button class="secondary" disabled={archived} onclick={() => (i.state = 'Todo')}>
+            <Button
+              size="lg"
+              variant="outline"
+              class="self-start"
+              disabled={archived}
+              onclick={() => (i.state = 'Todo')}
+            >
               Queue another attempt
-            </button>
+            </Button>
           {/if}
         {:else if mode}
-          <label>
-            Feedback on v{rev.number ?? ui.selected + 1}{anchor ? ' · ' + anchor : ''}<textarea
+          <Label class="grid gap-2 text-[13px] text-neutral-300">
+            Feedback on v{rev.number ?? ui.selected + 1}{anchor ? ' · ' + anchor : ''}<Textarea
               aria-label="Revision feedback"
               placeholder="What should change?"
               disabled={ui.busy}
-              bind:value={feedback}></textarea>
-          </label>
-          <div class="row">
-            <button class="secondary" disabled={ui.busy} onclick={() => (mode = anchor = '')}>
+              bind:value={feedback}
+            />
+          </Label>
+          <div class="flex items-center gap-2.5">
+            <Button size="lg" variant="outline" disabled={ui.busy} onclick={() => (mode = anchor = '')}>
               Cancel
-            </button><button
-              class="primary push"
+            </Button><Button
+              size="lg"
+              class="ml-auto"
               disabled={!feedback.trim() || ui.busy || (archived && mode === 'Changes requested')}
               onclick={() => void change(mode)}
             >
               {mode === 'Rejected' ? 'Reject revision' : 'Send feedback'}
-            </button>
+            </Button>
           </div>
         {:else}
-          <div class="row wrap">
-            <button
-              class="danger"
+          <div class="flex flex-wrap gap-2.5">
+            <Button
+              size="lg"
+              variant="destructive"
               disabled={ui.busy}
               onclick={() => {
                 picking = false;
@@ -663,8 +772,10 @@
               }}
             >
               Reject
-            </button><button
-              class="secondary push"
+            </Button><Button
+              size="lg"
+              variant="outline"
+              class="ml-auto"
               disabled={ui.busy || archived}
               title={archived ? 'Requesting changes starts work; restore the project first' : undefined}
               onclick={() => {
@@ -673,35 +784,41 @@
               }}
             >
               Request changes
-            </button><button class="primary" disabled={ui.busy} onclick={() => void change('Accepted')}>
+            </Button><Button size="lg" disabled={ui.busy} onclick={() => void change('Accepted')}>
               <Check />Accept revision
-            </button>
+            </Button>
           </div>
           <small>
             Acceptance applies only to v{rev.number ?? ui.selected + 1}. Nothing is merged or published.
           </small>
         {/if}
-      {:else if rev && !latest}<button
-          class="secondary"
+      {:else if rev && !latest}<Button
+          size="lg"
+          variant="outline"
+          class="self-start"
           onclick={() => {
             ui.selected = i.revisions.length - 1;
             recheck = false;
           }}
         >
           View latest revision
-        </button>
+        </Button>
       {:else if i.state === 'Blocked' && (ui.isHttp || !decision)}
         {#if ui.isHttp}
-          <button
-            class="secondary"
+          <Button
+            size="lg"
+            variant="outline"
+            class="self-start"
             disabled={ui.busy || archived}
             onclick={() => void ui.move(i, 'Todo')}
           >
             Resolve blocker
-          </button>
+          </Button>
         {:else}
-          <button
-            class="secondary"
+          <Button
+            size="lg"
+            variant="outline"
+            class="self-start"
             disabled={archived}
             onclick={() => {
               i.state = 'Backlog';
@@ -709,80 +826,9 @@
             }}
           >
             Return to backlog
-          </button>
+          </Button>
         {/if}
       {/if}
     </div>
   </div>
 {/if}
-
-<style>
-  .tabs {
-    margin: 0;
-  }
-  .wide {
-    max-width: 1130px;
-    margin: auto;
-  }
-  .row select.push {
-    width: auto;
-    max-width: 100%;
-  }
-  .comparison {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 15px;
-  }
-  .compare-col {
-    gap: 10px;
-    min-width: 0;
-  }
-  .feedback-note {
-    margin: 4px 0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: #141e2b;
-    border: 1px solid var(--line);
-    color: var(--text);
-  }
-  .conflict-banner {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    border: 1px solid #6b4e2b;
-    background: #281f16;
-    color: #ffe3ba;
-    font-size: 13px;
-  }
-  .run-panel {
-    gap: 8px;
-  }
-  .run-panel progress {
-    width: 100%;
-    height: 7px;
-    accent-color: var(--blue);
-  }
-  .diff .add {
-    color: var(--green);
-  }
-  .diff .remove {
-    color: #ffadb9;
-  }
-  .actions {
-    border-top: 1px solid var(--line);
-    padding-top: 18px;
-    margin-top: 8px;
-  }
-  summary {
-    cursor: pointer;
-    color: var(--blue);
-    margin-top: 20px;
-  }
-  @media (max-width: 540px) {
-    .comparison {
-      grid-template-columns: 1fr;
-    }
-  }
-</style>
