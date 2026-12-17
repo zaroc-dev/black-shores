@@ -2,6 +2,9 @@ mod api;
 mod auth;
 #[cfg(test)]
 mod auth_tests;
+mod authority;
+#[cfg(test)]
+mod authority_tests;
 mod commands;
 mod conversations;
 #[cfg(test)]
@@ -11,6 +14,7 @@ mod epics;
 #[cfg(test)]
 mod epics_tests;
 mod fake;
+mod mcp;
 mod profiles;
 #[cfg(test)]
 mod profiles_tests;
@@ -25,7 +29,7 @@ use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 8;
+pub(crate) const LATEST_MIGRATION: i32 = 9;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -125,6 +129,10 @@ async fn migrate() -> Result<()> {
         (
             8,
             include_str!("../migrations/008_profiles_and_coordinator.sql"),
+        ),
+        (
+            9,
+            include_str!("../migrations/009_authority_events_inbox.sql"),
         ),
     ] {
         if tx

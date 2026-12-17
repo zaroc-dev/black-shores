@@ -94,6 +94,43 @@ export type Epic = {
   version: number;
 };
 
+export type PolicyEffect = 'allow' | 'ask' | 'deny';
+
+export type ProjectPolicy = {
+  id: string;
+  version: number;
+  rules: Record<string, PolicyEffect>;
+};
+
+export type WorkspaceEvent = {
+  seq: number;
+  id: string;
+  projectKey: string | null;
+  issueId: string | null;
+  aggregateKind: string;
+  aggregateId: string;
+  aggregateVersion: number;
+  actorId: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  correlationId: string;
+  createdAt: string;
+};
+
+export type PeerMessage = {
+  id: string;
+  issueId: string;
+  senderActorId: string;
+  senderName: string;
+  recipientActorId: string;
+  recipientName: string;
+  replyToId: string | null;
+  body: string;
+  artifactRef: string | null;
+  idempotencyKey: string;
+  createdAt: string;
+};
+
 export type Project = {
   id?: string;
   key: string;
@@ -102,6 +139,7 @@ export type Project = {
   about: string;
   epics: Epic[];
   archivedAt?: string | null;
+  policy?: ProjectPolicy;
   intake: boolean;
   mentions: boolean;
   delivery: string;
@@ -200,6 +238,13 @@ export type AgentProfile = {
 export type PendingDecision = {
   id?: string;
   key: string;
+  issueId?: string | null;
+  scopeId?: string | null;
+  projectKey?: string;
+  action?: string;
+  targetDigest?: string;
+  targetSummary?: string;
+  requestedBy?: string;
   threadId?: string;
   title: string;
   context: string;
@@ -207,6 +252,16 @@ export type PendingDecision = {
   iteration: number;
   outcome: string;
   resolved: string;
+  status?: 'pending' | 'approved' | 'declined' | 'revoked' | 'expired';
+  resolvedBy?: string | null;
+  resolvedSurface?: 'web' | 'discord' | 'mcp' | 'api' | null;
+  resolutionNote?: string;
+  policyVersion?: number;
+  version?: number;
+  expiresAt?: string | null;
+  createdAt?: string;
+  resolvedAt?: string | null;
+  revokedAt?: string | null;
   readOnly?: boolean;
 };
 

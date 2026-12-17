@@ -1656,9 +1656,10 @@ test(
     const api = await planningApi(page);
     seedPlanning(api);
     await page.goto('http://localhost:5173/#Project/OPS/Settings');
-    // Policy toggles are not served by the local API, so they are not offered as working controls.
+    // Demo-only policy toggles are absent; the local API renders the versioned authority matrix.
     await expect(page.getByLabel(/Import issues assigned/)).toHaveCount(0);
-    await expect(page.getByText(/not available from the local API/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Project permissions' })).toBeVisible();
+    await expect(page.getByLabel('Git push')).toBeVisible();
 
     api.lose.add('/api/projects/OPS/archive');
     await btn(page, 'Archive project').click();

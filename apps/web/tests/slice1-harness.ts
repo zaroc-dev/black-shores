@@ -56,7 +56,14 @@ function createWebProxy(os: HarnessOs, apiOrigin: () => string): Server {
         const own = `http://${req.headers.host}`;
         const origin = req.headers.origin ? String(req.headers.origin) : undefined;
         const forwarded: Record<string, string> = {};
-        for (const name of ['content-type', 'accept', 'cookie', 'x-requested-with', 'user-agent']) {
+        for (const name of [
+          'content-type',
+          'accept',
+          'authorization',
+          'cookie',
+          'x-requested-with',
+          'user-agent',
+        ]) {
           if (req.headers[name]) forwarded[name] = String(req.headers[name]);
         }
         if (origin) forwarded.origin = origin === own ? apiOrigin() : origin;

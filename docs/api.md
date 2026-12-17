@@ -1,4 +1,4 @@
-Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 8 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting principal from the verified session cookie, authenticated `Authorization: Bearer <token>` service token (or, in the loopback development stub, the installation owner). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled actor is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
+Axum listens on `http://127.0.0.1:3210` by default. Set `BS_ADDR` to another loopback address, such as `127.0.0.1:0` in tests. Non-loopback addresses are refused; remote access goes through a same-origin reverse proxy. `GET /api/ready` returns `200 ready` once schema migration 9 is applied, or `503 unavailable`. Use same-origin `/api` paths. JSON responses use HTTP 200 on success. IDs are opaque strings. Examples abbreviate IDs. The server derives the acting principal from the verified session cookie, authenticated `Authorization: Bearer <token>` service token (or, in the loopback development stub, the installation owner). Never send an `actor` or `role` field or trust request headers; unknown mutation fields return `400 invalid_input`, and a disabled actor is rejected with `403 forbidden` on reads and before command receipt lookup or replay.
 
 ## Authentication
 
@@ -104,7 +104,7 @@ Operators run `black-shores create-setup-token [--ttl-minutes N]` (default 60) t
 }
 ```
 
-Project `policy` holds immutable conservative v1 starting rules stored at project creation; there is no policy-edit or agent-create API in this prototype, and general authority/delegation enforcement belongs to later slices. On issues, `childIds` and `dependencyIds` are always arrays (`[]` when empty; `dependencyIds` is sorted lexicographically in C collation). `epicId` and `epic` are nullable and report effective membership (stored on root issues only and inherited by direct children). `assignee` is nullable. Status values are `backlog`, `todo`, `in_progress`, `blocked`, `in_review`, `done`, `cancelled`. Priority values are `none`, `low`, `medium`, `high`, `urgent`.
+Project `policy` holds the active versioned per-project authority rules (seeded with conservative v1 defaults at project creation and updated via `POST /api/projects/{key}/policy`). On issues, `childIds` and `dependencyIds` are always arrays (`[]` when empty; `dependencyIds` is sorted lexicographically in C collation). `epicId` and `epic` are nullable and report effective membership (stored on root issues only and inherited by direct children). `assignee` is nullable. Status values are `backlog`, `todo`, `in_progress`, `blocked`, `in_review`, `done`, `cancelled`. Priority values are `none`, `low`, `medium`, `high`, `urgent`.
 
 ## Commands
 
@@ -182,7 +182,7 @@ All four use the command receipt rules above: an exact retry replays, a changed 
 
 The server delivers queued messages one at a time per thread. The Hermes adapter calls `POST /v1/runs` with the thread's provider session as `session_id` and `Idempotency-Key: <messageId>:<generation>`, so a resubmission after a crash returns the original run instead of running twice, then polls `GET /v1/runs/{id}`.
 
-`GET /api/decisions` returns `{"decisions":[]}` without fixtures. With `BS_FIXTURES=demo` it returns the fixture decisions, and conversations start with two fixture threads.
+`GET /api/decisions` returns persistent workspace decision requests (`{"decisions":[...]}`), plus fixture decisions when `BS_FIXTURES=demo` is enabled and no persistent decisions exist yet.
 
 ## Agent profiles and coordinator identity creation
 
@@ -207,3 +207,26 @@ The owner authors reusable profile definitions and requests new specialist ident
 
 Manual assignment (`POST /api/issues/{id}/assign`) works with any enabled specialist profile even while no coordinator is connected, pins `profile_version_id` and a secret-free `config_snapshot` on `assignment`, and rejects temporary specialists scoped to a different issue with `409 temporary_scope_mismatch`.
 
+## Permissions, event history, inbox, delegation, peer messaging and MCP
+
+Every gated action is evaluated at point of use against the project's active `project_policy` version, actor role, and exact target digest. Accepting a revision never implicitly triggers `push`, `create_pr`, `merge`, `publish`, or `deploy`. Specialists can never escalate into coordinator powers (`create_agent`, `change_lead_roster`).
+
+- `GET /api/events` returns `{"events":[...],"nextCursor":N}` from the immutable, monotonically sequenced `workspace_event` stream (`seq` ascending). Optional query parameters: `afterSeq`, `projectKey`, `issueId`, `kind`, `limit` (1–500, default 100). Private Home chat transcripts are excluded from `workspace_event`.
+- `GET /api/coordinator/snapshot` returns a fresh coordinator recovery view (`{"coordinator":{...},"latestEventSeq":N,"projects":[...],"issues":[...],"pendingDecisions":[...],"recentEvents":[...]}`), excluding private Home conversation messages.
+- `GET /api/decisions` returns persistent Inbox decision requests (`{"decisions":[...]}`). Optional query parameters: `status` (`pending`, `approved`, `declined`, `revoked`, `expired`, `all`), `projectKey`.
+- `GET /api/issues/{id}/messages` returns ordered direct peer messages for that issue (`{"messages":[...]}`), enforcing issue membership and checking `issue_access_revocation`.
+
+| POST path | Example body | Response envelope |
+| --- | --- | --- |
+| `/api/projects/{key}/policy` | `{"idempotencyKey":"pol1","expectedVersion":1,"rules":{"push":"allow"}}` | `{"project":{...}}` (owner only; creates immutable `project_policy_version` `version + 1` and emits `project.policy_updated`) |
+| `/api/actions/request` | `{"idempotencyKey":"act1","projectKey":"WEB","issueId":"i1","scopeId":"s1","action":"push","targetDigest":"sha256:abc","targetSummary":"Push branch","consequence":"Pushes verified commit to origin"}` | `{"outcome":"allowed"\|"denied","reason":"…","action":"push","policyVersion":1,"policyVersionId":"…"}` or `{"outcome":"pending","reason":"…","action":"push","policyVersion":1,"policyVersionId":"…","decision":{...}}` |
+| `/api/decisions/{id}/resolve` | `{"idempotencyKey":"res1","expectedVersion":1,"choice":"approve","targetDigest":"sha256:abc","surface":"web","note":"Approved"}` | `{"decision":{...}}` (owner only; resolves once across `web`, `discord`, `mcp`, `api`; duplicate resolve returns `409 already_resolved` with `resolvedSurface`; digest or scope mismatch returns `409 stale_target_digest` / `409 stale_scope`; expired returns `409 decision_expired`) |
+| `/api/decisions/{id}/revoke` | `{"idempotencyKey":"rev1","expectedVersion":2,"reason":"Hold release"}` | `{"decision":{...}}` (owner only; revokes a pending or approved decision before execution) |
+| `/api/actions/execute` | `{"idempotencyKey":"exec1","projectKey":"WEB","issueId":"i1","scopeId":"s1","action":"push","targetDigest":"sha256:abc","decisionId":"d1"}` | `{"execution":{...}}` (re-evaluates active policy and pinned decision at execution time; rejects revoked (`403 decision_revoked`), policy tightened to deny (`403 policy_revoked`), expired (`409 decision_expired`), unapproved (`409 decision_not_approved`), digest mismatch (`409 stale_target_digest`), or scope mismatch (`409 stale_scope`)) |
+| `/api/events/ack` | `{"consumerId":"coordinator","cursor":42}` | `{"consumerId":"coordinator","cursor":42}` (monotonic durable consumer replay cursor) |
+| `/api/assignments/{id}/roster` | `{"idempotencyKey":"ros1","expectedRosterVersion":0,"memberProfileIds":["p1","p2"]}` | `{"assignmentId":"a1","rosterVersion":1,"memberProfileIds":["p1","p2"]}` (owner or active coordinator only; sets approved specialist roster for a lead assignment) |
+| `/api/assignments/{id}/delegate` | `{"idempotencyKey":"del1","targetProfileId":"p1","instructions":"Verify migration","dispatchNow":false}` | `{"assignment":{...}}` (requires lead assignment with at least 2 active roster members — `409 roster_threshold_unmet` otherwise — and target profile on the approved roster) |
+| `/api/assignments/{id}/dispatch` | `{"idempotencyKey":"dsp1"}` | `{"assignment":{...}}` (rechecks lead roster membership and authority immediately before dispatch; fails with `403 forbidden` if the specialist was removed from the roster) |
+| `/api/issues/{id}/messages` | `{"idempotencyKey":"msg1","recipientActorId":"agent_b","body":"API schema ready"}` | `{"message":{...}}` (ACL-checked peer messaging between active participants on the same issue or parent/child; checks `message_specialist` policy and `issue_access_revocation`; carries zero implicit authority and cannot approve or dispatch work) |
+| `/api/issues/{id}/access/revoke` | `{"idempotencyKey":"acc1","actorId":"agent_b"}` | `{"issueId":"i1","actorId":"agent_b","revoked":true}` (immediately blocks future reads and sends for that actor on the issue) |
+| `/api/mcp` | `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` | Authenticated MCP JSON-RPC 2.0 bridge (`initialize`, `tools/list`, `tools/call`) reusing the server's domain, authority, and idempotency layer. Actor identity is always derived from the authenticated session or bearer token; any untrusted `actor`, `actorId`, or `role` hints in tool arguments are rejected or stripped. |
