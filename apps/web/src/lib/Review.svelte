@@ -1,17 +1,15 @@
 <script lang="ts">
-  import {
-    Maximize2,
-    Minimize2,
-    Plus,
-    Check,
-    ArrowRight,
-    Download,
-    Play,
-    Square,
-    Columns2,
-    MousePointer2,
-    X,
-  } from '@lucide/svelte';
+  import Maximize2 from '@lucide/svelte/icons/maximize-2';
+  import Minimize2 from '@lucide/svelte/icons/minimize-2';
+  import Plus from '@lucide/svelte/icons/plus';
+  import Check from '@lucide/svelte/icons/check';
+  import ArrowRight from '@lucide/svelte/icons/arrow-right';
+  import Download from '@lucide/svelte/icons/download';
+  import Play from '@lucide/svelte/icons/play';
+  import Square from '@lucide/svelte/icons/square';
+  import Columns2 from '@lucide/svelte/icons/columns-2';
+  import MousePointer2 from '@lucide/svelte/icons/mouse-pointer-2';
+  import X from '@lucide/svelte/icons/x';
   import { priorities, type Revision } from './fixtures';
   import { diffLines, type DiffLine } from './markdown';
   import type { Workspace } from './workspace.svelte';

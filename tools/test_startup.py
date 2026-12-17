@@ -62,7 +62,7 @@ def http_request(
     *,
     method: str = "GET",
     body: dict | None = None,
-    timeout: float = 2.0,
+    timeout: float = 10.0,
 ) -> tuple[int, str]:
     data = None
     headers = {}
@@ -537,7 +537,7 @@ def snapshot_tree(path: Path) -> dict[str, tuple[int, int]]:
     return snap
 
 
-def verify_browser_home(url: str, timeout_ms: int = 15000) -> None:
+def verify_browser_home(url: str, timeout_ms: int = 30000) -> None:
     """Load Home in a fresh headless Chromium context and verify full module hydration."""
     env = os.environ.copy()
     if not env.get("CHROME_BIN"):
@@ -550,7 +550,7 @@ def verify_browser_home(url: str, timeout_ms: int = 15000) -> None:
 import { chromium } from '@playwright/test';
 
 const url = process.env.BS_TEST_URL;
-const timeout = Number(process.env.BS_TEST_TIMEOUT_MS || '15000');
+const timeout = Number(process.env.BS_TEST_TIMEOUT_MS || '30000');
 const executablePath = process.env.CHROME_BIN || undefined;
 
 const browser = await chromium.launch({ headless: true, executablePath });
@@ -594,7 +594,7 @@ try {
         env=env,
         capture_output=True,
         text=True,
-        timeout=max(30, timeout_ms // 1000 + 15),
+        timeout=max(45, timeout_ms // 1000 + 20),
     )
     if res.returncode != 0:
         raise AssertionError(

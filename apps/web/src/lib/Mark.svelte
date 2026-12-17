@@ -1,13 +1,11 @@
 <script lang="ts">
-  import {
-    PanelsTopLeft,
-    FileText,
-    Box,
-    BookOpen,
-    Power,
-    GitPullRequest,
-    WandSparkles,
-  } from '@lucide/svelte';
+  import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
+  import FileText from '@lucide/svelte/icons/file-text';
+  import Box from '@lucide/svelte/icons/box';
+  import BookOpen from '@lucide/svelte/icons/book-open';
+  import Power from '@lucide/svelte/icons/power';
+  import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
+  import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
   let { kind }: { kind: string } = $props();
   const types: Record<string, [typeof Box, string]> = {
     App: [PanelsTopLeft, 'bg-info-subtle text-info'],

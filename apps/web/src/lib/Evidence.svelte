@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { LayoutDashboard, Receipt, Users, Settings } from '@lucide/svelte';
+  import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
+  import Receipt from '@lucide/svelte/icons/receipt';
+  import Users from '@lucide/svelte/icons/users';
+  import Settings from '@lucide/svelte/icons/settings';
   import type { Issue } from './fixtures';
   import { parseInline, parseMarkdown } from './markdown';
 

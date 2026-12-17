@@ -1,21 +1,19 @@
 <script lang="ts">
   import { changePassword, logout } from './auth';
-  import {
-    Plus,
-    Pin,
-    PinOff,
-    ChevronRight,
-    ArrowLeft,
-    Play,
-    Pause,
-    BookOpen,
-    Layers,
-    Server,
-    KeyRound,
-    Box,
-    Plug,
-    Zap,
-  } from '@lucide/svelte';
+  import Plus from '@lucide/svelte/icons/plus';
+  import Pin from '@lucide/svelte/icons/pin';
+  import PinOff from '@lucide/svelte/icons/pin-off';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+  import Play from '@lucide/svelte/icons/play';
+  import Pause from '@lucide/svelte/icons/pause';
+  import BookOpen from '@lucide/svelte/icons/book-open';
+  import Layers from '@lucide/svelte/icons/layers';
+  import Server from '@lucide/svelte/icons/server';
+  import KeyRound from '@lucide/svelte/icons/key-round';
+  import Box from '@lucide/svelte/icons/box';
+  import Plug from '@lucide/svelte/icons/plug';
+  import Zap from '@lucide/svelte/icons/zap';
   import Avatar from './Avatar.svelte';
   import { storageKey, type Workspace } from './workspace.svelte';
   import { revision, type AgentProfile, type ProfileDefinition } from './fixtures';

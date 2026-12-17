@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Workspace } from './workspace.svelte';
-  import { ArrowUpRight } from '@lucide/svelte';
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import Evidence from './Evidence.svelte';
   import { Badge } from '#lib/components/ui/badge/index.ts';
   import { Label } from '#lib/components/ui/label/index.ts';

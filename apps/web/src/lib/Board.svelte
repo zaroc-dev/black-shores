@@ -1,20 +1,18 @@
 <script lang="ts">
-  import {
-    Ellipsis,
-    GripVertical,
-    LockKeyhole,
-    Plus,
-    ChevronRight,
-    ChevronDown,
-    GitBranch,
-    SlidersHorizontal,
-    Inbox,
-    PanelsTopLeft,
-    ChartNoAxesColumn,
-    Check,
-    Pencil,
-    Trash2,
-  } from '@lucide/svelte';
+  import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import GripVertical from '@lucide/svelte/icons/grip-vertical';
+  import LockKeyhole from '@lucide/svelte/icons/lock-keyhole';
+  import Plus from '@lucide/svelte/icons/plus';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import GitBranch from '@lucide/svelte/icons/git-branch';
+  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+  import Inbox from '@lucide/svelte/icons/inbox';
+  import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
+  import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column';
+  import Check from '@lucide/svelte/icons/check';
+  import Pencil from '@lucide/svelte/icons/pencil';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
   import { priorities, stages, type Issue, type Stage } from './fixtures';
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
