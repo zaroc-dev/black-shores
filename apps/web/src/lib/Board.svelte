@@ -24,6 +24,7 @@
   import Avatar from './Avatar.svelte';
   import Gallery from './Gallery.svelte';
   import Directory from './Directory.svelte';
+  import ProjectForgeSettings from './ProjectForgeSettings.svelte';
   import { Button } from '#lib/components/ui/button/index.ts';
   import { Input } from '#lib/components/ui/input/index.ts';
   import { Textarea } from '#lib/components/ui/textarea/index.ts';
@@ -1030,5 +1031,8 @@
         </small>
       {/if}
     </Card.Root>
+    {#if ui.isHttp}
+      <ProjectForgeSettings projectKey={project.key} {archived} />
+    {/if}
   {/if}
 </section>

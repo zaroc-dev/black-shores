@@ -192,6 +192,37 @@ pub fn router() -> Router {
         )
         .route("/api/coordinator/connection/test", post(connection_test))
         .route("/api/coordinator/access/revoke", post(access_revoke))
+        .route(
+            "/api/forge/accounts",
+            get(forge_list_accounts).post(forge_create_account),
+        )
+        .route(
+            "/api/forge/accounts/{id}/update",
+            post(forge_update_account),
+        )
+        .route(
+            "/api/forge/bindings",
+            get(forge_list_bindings).post(forge_create_binding),
+        )
+        .route(
+            "/api/forge/bindings/{id}/verify",
+            post(forge_verify_binding),
+        )
+        .route(
+            "/api/forge/bindings/{id}/rotate",
+            post(forge_rotate_binding),
+        )
+        .route(
+            "/api/forge/bindings/{id}/revoke",
+            post(forge_revoke_binding),
+        )
+        .route(
+            "/api/projects/{key}/forge-settings",
+            get(forge_get_project_settings).post(forge_update_project_settings),
+        )
+        .route("/api/forge/setup-template", get(forge_setup_template))
+        .route("/api/forge/broker/execute", post(forge_broker_execute))
+        .route("/api/forge/broker/audit", get(forge_broker_audit))
         .route("/api/auth/session", get(auth::session))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/setup", post(auth::setup))
@@ -726,4 +757,134 @@ async fn mcp_rpc(
         Some(reply) => Json(reply).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     })
+}
+
+async fn forge_list_accounts(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::forge::list_accounts(&actor_ctx(who)).await.map(Json)
+}
+
+async fn forge_create_account(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::create_account(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn forge_update_account(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::update_account(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn forge_list_bindings(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::forge::list_bindings(&actor_ctx(who)).await.map(Json)
+}
+
+async fn forge_create_binding(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::create_binding(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn forge_verify_binding(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::verify_binding(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn forge_rotate_binding(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::rotate_binding(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn forge_revoke_binding(
+    who: Option<Extension<auth::Actor>>,
+    Path(id): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::revoke_binding(&actor_ctx(who), &id, body)
+        .await
+        .map(Json)
+}
+
+async fn forge_get_project_settings(
+    who: Option<Extension<auth::Actor>>,
+    Path(key): Path<String>,
+) -> Reply {
+    crate::forge::get_project_settings(&actor_ctx(who), &key)
+        .await
+        .map(Json)
+}
+
+async fn forge_update_project_settings(
+    who: Option<Extension<auth::Actor>>,
+    Path(key): Path<String>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::update_project_settings(&actor_ctx(who), &key, body)
+        .await
+        .map(Json)
+}
+
+async fn forge_setup_template(
+    who: Option<Extension<auth::Actor>>,
+    RawQuery(query): RawQuery,
+) -> Reply {
+    let mut provider: Option<String> = None;
+    let mut mode: Option<String> = None;
+    let mut project_key: Option<String> = None;
+    for (k, v) in parse_query_pairs(query.as_deref())? {
+        match k.as_str() {
+            "provider" => provider = Some(v),
+            "mode" => mode = Some(v),
+            "projectKey" => project_key = Some(v),
+            _ => return Err(invalid()),
+        }
+    }
+    let provider = provider.ok_or_else(invalid)?;
+    let mode = mode.ok_or_else(invalid)?;
+    crate::forge::setup_template(&actor_ctx(who), &provider, &mode, project_key.as_deref())
+        .await
+        .map(Json)
+}
+
+async fn forge_broker_execute(
+    who: Option<Extension<auth::Actor>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    crate::forge::broker_execute(&actor_ctx(who), body)
+        .await
+        .map(Json)
+}
+
+async fn forge_broker_audit(who: Option<Extension<auth::Actor>>) -> Reply {
+    crate::forge::list_broker_audit(&actor_ctx(who))
+        .await
+        .map(Json)
 }

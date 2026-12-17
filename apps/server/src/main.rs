@@ -15,6 +15,11 @@ mod epics;
 #[cfg(test)]
 mod epics_tests;
 mod fake;
+mod forge;
+mod forge_broker;
+mod forge_templates;
+#[cfg(test)]
+mod forge_tests;
 mod mcp;
 mod profiles;
 #[cfg(test)]
@@ -30,7 +35,7 @@ use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 11;
+pub(crate) const LATEST_MIGRATION: i32 = 12;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -143,6 +148,7 @@ async fn migrate() -> Result<()> {
             11,
             include_str!("../migrations/011_coordinator_connection.sql"),
         ),
+        (12, include_str!("../migrations/012_forge_credentials.sql")),
     ] {
         if tx
             .query_opt(
@@ -211,6 +217,10 @@ fn configure() -> Result<()> {
     }
     auth::set_mode(mode);
     coordinator::install(coordinator::from_env(mode == auth::Mode::LocalTestStub)?);
+    forge_broker::install(forge_broker::parse_env(
+        env_opt("BS_FORGE_BROKER")?.as_deref(),
+        mode == auth::Mode::LocalTestStub,
+    )?);
     connection::set_env_managed(env_opt("BS_COORDINATOR")?.is_some_and(|v| !v.trim().is_empty()));
     auth::validate_settings()
 }
