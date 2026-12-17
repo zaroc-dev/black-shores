@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 state="${BS_STATE_DIR:-$PWD/.local}"
 export BS_SOCKET="$state/socket"
 export PGDATA="$state/postgres"
+# The browser stores coordinator settings here (ADR-0023); the directory is private.
+export BS_CONFIG_DIR="${BS_CONFIG_DIR:-$state}"
 # Local development uses the deterministic fixtures and the loopback owner stub.
 # Deployments run the binary directly with the defaults: authentication required, no fixtures.
 export BS_FIXTURES="${BS_FIXTURES-demo}"

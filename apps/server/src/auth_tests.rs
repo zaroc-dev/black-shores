@@ -16,6 +16,8 @@ impl Drop for ModeGuard {
         set_fixtures(true);
         coordinator::uninstall();
         auth::reset_failures();
+        crate::connection::set_config_dir(None);
+        crate::connection::set_env_managed(false);
     }
 }
 
@@ -28,6 +30,7 @@ struct Reply {
 #[derive(Default)]
 struct Req<'a> {
     cookie: Option<&'a str>,
+    bearer: Option<&'a str>,
     origin: Option<&'a str>,
     no_csrf: bool,
 }
@@ -43,6 +46,9 @@ async fn send(method: &str, path: &str, body: Value, opts: Req<'_>) -> Reply {
     }
     if let Some(cookie) = opts.cookie {
         req = req.header("cookie", cookie);
+    }
+    if let Some(token) = opts.bearer {
+        req = req.header("authorization", format!("Bearer {token}"));
     }
     if let Some(origin) = opts.origin {
         req = req.header("origin", origin);
@@ -457,5 +463,249 @@ async fn upgrade_removes_demonstration_data() -> Result<()> {
         json!({"idempotencyKey":"after","expectedVersion":0,"key":"WEB","name":"Website"}),
     )
     .await;
+    Ok(())
+}
+
+/// A stand-in Hermes API server: `/health` answers, `/v1/models` checks the key.
+async fn fake_hermes(key: &'static str) -> String {
+    use axum::{Router, http::HeaderMap, routing::get as route};
+    let app = Router::new()
+        .route("/health", route(|| async { "ok" }))
+        .route(
+            "/v1/models",
+            route(move |headers: HeaderMap| async move {
+                let ok = headers.get("authorization").and_then(|v| v.to_str().ok())
+                    == Some(&format!("Bearer {key}"));
+                if ok {
+                    axum::http::StatusCode::OK
+                } else {
+                    axum::http::StatusCode::UNAUTHORIZED
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+async fn mcp(token: &str, body: Value) -> Reply {
+    send(
+        "POST",
+        "mcp",
+        body,
+        Req {
+            bearer: Some(token),
+            ..Req::default()
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "run via tools/test-db with a fresh disposable PostgreSQL cluster"]
+async fn browser_onboarding_connection_and_coordinator_access() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let lock = DB_TEST_LOCK.lock().await;
+    let _db = fresh_migrated_db("browser_onboarding", &lock).await?;
+    let _mode = ModeGuard;
+    auth::set_mode(auth::Mode::Required);
+    auth::reset_failures();
+    let dir = std::env::temp_dir().join(format!("bs-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    crate::connection::set_config_dir(Some(dir.clone()));
+
+    // A fresh installation is claimed by its first visitor, once, without a token.
+    let claim = |name: &str| json!({"password": PASSWORD, "name": name});
+    let (a, b) = tokio::join!(
+        post_as("auth/setup", claim("Ada"), None),
+        post_as("auth/setup", claim("Mallory"), None)
+    );
+    let (won, lost) = if a.status == 200 { (a, b) } else { (b, a) };
+    assert_eq!(won.status, 200, "{}", won.body);
+    assert_eq!(lost.status, 409);
+    assert_eq!(lost.body["error"], "already_set_up");
+    let cookie = won.cookie.expect("session cookie");
+    let cookie = cookie.as_str();
+    assert_eq!(
+        post_as("auth/setup", claim("Later"), None).await.body["error"],
+        "already_set_up"
+    );
+
+    // Connection settings are owner-only and start empty.
+    assert_eq!(get_as("coordinator/connection", None).await.status, 401);
+    let start = get_as("coordinator/connection", Some(cookie)).await;
+    assert_eq!(start.status, 200, "{}", start.body);
+    let c = &start.body["connection"];
+    assert_eq!(c["source"], "none");
+    assert_eq!(c["editable"], true);
+    assert_eq!(c["keyStored"], false);
+    assert_eq!(c["access"]["bound"], false);
+
+    // Validation: a key is required, must look like a key, and the URL must be http(s).
+    let hermes = fake_hermes("hermes-key-0123456789").await;
+    let set = |body: Value| post_as("coordinator/connection", body, Some(cookie));
+    assert_eq!(
+        set(json!({"adapter":"hermes","url":hermes})).await.body["error"],
+        "api_key_required"
+    );
+    assert_eq!(
+        set(json!({"adapter":"hermes","url":hermes,"apiKey":"short"}))
+            .await
+            .body["error"],
+        "invalid_api_key"
+    );
+    assert_eq!(
+        set(json!({"adapter":"hermes","url":"ftp://x","apiKey":"hermes-key-0123456789"}))
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        set(json!({"adapter":"fake"})).await.status,
+        400,
+        "the test adapter cannot be chosen in the browser"
+    );
+
+    // A wrong key is saved but reported as refused; the right one connects.
+    let wrong =
+        set(json!({"adapter":"hermes","url":hermes,"apiKey":"not-the-right-key-123"})).await;
+    assert_eq!(wrong.status, 200, "{}", wrong.body);
+    assert_eq!(wrong.body["check"]["reachable"], true);
+    assert_eq!(wrong.body["check"]["authorized"], false);
+    let saved = set(
+        json!({"adapter":"hermes","url":format!("{hermes}/"),"apiKey":"hermes-key-0123456789"}),
+    )
+    .await;
+    assert_eq!(saved.body["check"]["authorized"], true, "{}", saved.body);
+    let c = &saved.body["connection"];
+    assert_eq!(c["source"], "browser");
+    assert_eq!(c["url"], hermes, "trailing slash trimmed");
+    assert_eq!(c["keyStored"], true);
+    assert!(!saved.body.to_string().contains("hermes-key-0123456789"));
+    assert_eq!(
+        get_as("conversations", Some(cookie)).await.body["coordinator"]["configured"],
+        true
+    );
+
+    // The key lives only in an owner-only file, never in the database or events.
+    let key_file = dir.join("coordinator.key");
+    assert_eq!(std::fs::read_to_string(&key_file)?, "hermes-key-0123456789");
+    assert_eq!(
+        std::fs::metadata(&key_file)?.permissions().mode() & 0o777,
+        0o600
+    );
+    let db = connect().await?;
+    let leaked: i64 = db
+        .query_one(
+            "SELECT count(*) FROM planning_event WHERE payload::text LIKE '%0123456789%'",
+            &[],
+        )
+        .await?
+        .get(0);
+    assert_eq!(leaked, 0);
+
+    // Saving without a key keeps the stored one; a restart reloads it.
+    let kept = set(json!({"adapter":"hermes","url":hermes})).await;
+    assert_eq!(kept.body["check"]["authorized"], true);
+    coordinator::uninstall();
+    crate::connection::load().await?;
+    assert!(coordinator::settings().adapter.is_some());
+    let tested = post_as("coordinator/connection/test", json!({}), Some(cookie)).await;
+    assert_eq!(tested.body["check"]["authorized"], true);
+
+    // Hermes gets access through a one-time token; the MCP bridge speaks MCP.
+    let handover = post_as(
+        "coordinator/handover",
+        json!({"idempotencyKey":"h1","expectedVersion":0}),
+        Some(cookie),
+    )
+    .await;
+    assert_eq!(handover.status, 200, "{}", handover.body);
+    let token = handover.body["token"].as_str().unwrap().to_owned();
+    let access = &get_as("coordinator/connection", Some(cookie)).await.body["connection"]["access"];
+    assert_eq!(access["bound"], true);
+    assert_eq!(access["activeTokens"], 1);
+    let init = mcp(
+        &token,
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+    )
+    .await;
+    assert_eq!(init.status, 200);
+    assert_eq!(init.body["result"]["serverInfo"]["name"], "black-shores");
+    let note = mcp(
+        &token,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await;
+    assert_eq!(note.status, 202);
+    let tools = mcp(
+        &token,
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+    )
+    .await;
+    let tools = tools.body["result"]["tools"].as_array().unwrap().clone();
+    assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
+    let issue_list = tools.iter().find(|t| t["name"] == "issue.list").unwrap();
+    assert_eq!(issue_list["inputSchema"]["required"], json!(["projectKey"]));
+    let called = mcp(
+        &token,
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"project.list","arguments":{}}}),
+    )
+    .await;
+    assert_eq!(called.body["result"]["isError"], false, "{}", called.body);
+    assert_eq!(
+        mcp(&token, json!({"jsonrpc":"2.0","id":4,"method":"ping"}))
+            .await
+            .body["result"],
+        json!({})
+    );
+
+    // Revoking access stops the token at once; only the owner may revoke.
+    assert_eq!(
+        send(
+            "POST",
+            "coordinator/access/revoke",
+            json!({}),
+            Req {
+                bearer: Some(&token),
+                ..Req::default()
+            }
+        )
+        .await
+        .status,
+        403
+    );
+    let revoked = post_as("coordinator/access/revoke", json!({}), Some(cookie)).await;
+    assert_eq!(revoked.body["connection"]["access"]["activeTokens"], 0);
+    assert_eq!(
+        mcp(&token, json!({"jsonrpc":"2.0","id":5,"method":"ping"}))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        post_as("coordinator/access/revoke", json!({}), Some(cookie))
+            .await
+            .status,
+        200,
+        "revoking again is harmless"
+    );
+
+    // Disconnecting removes the key; an environment-managed connection is read-only.
+    let off = set(json!({"adapter":"none"})).await;
+    assert_eq!(off.body["connection"]["source"], "none");
+    assert!(!key_file.exists());
+    assert!(coordinator::settings().adapter.is_none());
+    crate::connection::set_env_managed(true);
+    let locked =
+        set(json!({"adapter":"hermes","url":hermes,"apiKey":"hermes-key-0123456789"})).await;
+    assert_eq!(locked.body["error"], "coordinator_managed_by_environment");
+    assert_eq!(
+        get_as("coordinator/connection", Some(cookie)).await.body["connection"]["editable"],
+        false
+    );
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

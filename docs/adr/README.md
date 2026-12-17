@@ -26,3 +26,4 @@ Accepted records capture owner decisions. Proposed records describe a suggested 
 | 0020 | [Define automations with prompts and optional rules](0020-automations.md) | Accepted |
 | 0021 | [Continue one primary conversation until /new](0021-conversations.md) | Accepted |
 | 0022 | [Relay coordinator approvals and allow autonomous threads](0022-coordinator-approvals.md) | Accepted |
+| 0023 | [Set up the owner and the coordinator from the browser](0023-browser-onboarding.md) | Accepted |

@@ -18,7 +18,6 @@
 
   let password = $state('');
   let confirm = $state('');
-  let token = $state('');
   let name = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -32,9 +31,9 @@
     }
     busy = true;
     try {
-      if (setupRequired) await setup(token.trim(), password, name);
+      if (setupRequired) await setup(password, name);
       else await login(password);
-      password = confirm = token = '';
+      password = confirm = '';
       onSignedIn();
     } catch (err) {
       error = err instanceof AuthError ? err.message : 'Sign-in failed.';
@@ -56,10 +55,9 @@
       {#if setupRequired}
         <h1 id="auth-title" class="text-[22px]">Set up the owner account</h1>
         <p class="leading-relaxed text-muted-foreground">
-          Run <code>black-shores create-setup-token</code> on the server and paste the token here. It works
-          once and expires.
+          This installation has no owner yet. The account you create now owns it; afterwards this page
+          only offers sign-in.
         </p>
-        <Label class={field}>Setup token<Input required autocomplete="off" bind:value={token} /></Label>
         <Label class={field}>
           Your name <small class="text-muted-foreground">(optional)</small><Input
             autocomplete="name"

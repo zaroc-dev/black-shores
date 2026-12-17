@@ -24,6 +24,7 @@
   import { Badge } from '#lib/components/ui/badge/index.ts';
   import { Checkbox } from '#lib/components/ui/checkbox/index.ts';
   import * as Card from '#lib/components/ui/card/index.ts';
+  import CoordinatorConnection from './CoordinatorConnection.svelte';
   import { NativeSelect, NativeSelectOption } from '#lib/components/ui/native-select/index.ts';
   import ListRow from '#lib/components/ListRow.svelte';
   import PageTabs from '#lib/components/PageTabs.svelte';
@@ -1004,6 +1005,8 @@
           </Button>{/if}
       {/if}
     </Card.Root>
+  {:else if ui.isHttp && view === 'Integrations'}
+    <CoordinatorConnection {ui} />
   {:else if ui.isHttp}
     <p class="rounded-xl border bg-card p-5 text-muted-foreground">
       {view === 'Workers'

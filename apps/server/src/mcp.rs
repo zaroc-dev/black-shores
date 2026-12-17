@@ -44,26 +44,241 @@ fn rpc_err(id: Value, code: i32, message: &str, data: Option<Value>) -> Value {
     })
 }
 
+/// One MCP tool: name, description and JSON Schema of its arguments. Clients need the
+/// schema (`inputSchema` is required by MCP) to call tools with the right argument names.
+fn tool(name: &str, description: &str, props: &[(&str, &str, &str)], required: &[&str]) -> Value {
+    let properties: Map<String, Value> = props
+        .iter()
+        .map(|(key, kind, about)| {
+            let schema = match *kind {
+                "string[]" => {
+                    json!({"type": "array", "items": {"type": "string"}, "description": about})
+                }
+                "object" => json!({"type": "object", "description": about}),
+                kind => json!({"type": kind, "description": about}),
+            };
+            ((*key).to_owned(), schema)
+        })
+        .collect();
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": properties, "required": required},
+    })
+}
+
+const KEY: (&str, &str, &str) = (
+    "idempotencyKey",
+    "string",
+    "Unique per intended change; repeating it replays the original result",
+);
+
 fn tool_definitions() -> Value {
     json!([
-        { "name": "events.read", "description": "Read durable workspace events after a monotonic cursor." },
-        { "name": "events.ack", "description": "Persist a consumer replay cursor." },
-        { "name": "coordinator.snapshot", "description": "Read deterministic coordinator recovery snapshot (excludes private Home chat)." },
-        { "name": "project.list", "description": "List active workspace projects and their current policy." },
-        { "name": "issue.list", "description": "List issues on a project board." },
-        { "name": "issue.get", "description": "Read a single issue document." },
-        { "name": "agent.create", "description": "Create a specialist identity (active coordinator generation only)." },
-        { "name": "roster.set", "description": "Set the lead specialist's authorized delegation roster (active coordinator generation only)." },
-        { "name": "assignment.delegate", "description": "Delegate a sub-task to a rostered specialist (lead specialist only; requires >= 2 roster members)." },
-        { "name": "assignment.dispatch", "description": "Dispatch a pending delegated handoff after rechecking roster threshold and policy." },
-        { "name": "action.request", "description": "Evaluate authority for an action and create a persistent Inbox decision when policy requires ask." },
-        { "name": "action.execute", "description": "Execute an action after rechecking current project policy and exact decision grant." },
-        { "name": "decision.list", "description": "List persistent Inbox decisions." },
-        { "name": "decision.resolve", "description": "Approve or decline a persistent Inbox decision (owner only)." },
-        { "name": "decision.revoke", "description": "Revoke an existing Inbox decision (owner only)." },
-        { "name": "message.send", "description": "Send an ACL-checked, idempotent direct peer message on an issue." },
-        { "name": "message.list", "description": "List direct peer messages on an issue (requires active issue access)." },
-        { "name": "issue.access.revoke", "description": "Revoke an actor's direct access to an issue." }
+        tool(
+            "events.read",
+            "Read durable workspace events after a monotonic cursor.",
+            &[
+                ("cursor", "integer", "Return events after this sequence"),
+                ("limit", "integer", "Maximum events to return"),
+                ("projectKey", "string", "Only this project"),
+                ("issueId", "string", "Only this issue"),
+                ("kind", "string", "Only this event kind"),
+                (
+                    "consumerId",
+                    "string",
+                    "Start after this consumer's acknowledged cursor"
+                ),
+            ],
+            &[]
+        ),
+        tool(
+            "events.ack",
+            "Persist a consumer replay cursor.",
+            &[
+                ("consumerId", "string", "Stable consumer name"),
+                ("cursor", "integer", "Last processed event sequence"),
+            ],
+            &["consumerId", "cursor"]
+        ),
+        tool(
+            "coordinator.snapshot",
+            "Read deterministic coordinator recovery snapshot (excludes private Home chat).",
+            &[],
+            &[]
+        ),
+        tool(
+            "project.list",
+            "List active workspace projects and their current policy.",
+            &[("includeArchived", "boolean", "Also list archived projects"),],
+            &[]
+        ),
+        tool(
+            "issue.list",
+            "List issues on a project board.",
+            &[("projectKey", "string", "Project key, e.g. WEB"),],
+            &["projectKey"]
+        ),
+        tool(
+            "issue.get",
+            "Read a single issue document.",
+            &[("issueId", "string", "Issue ID"),],
+            &["issueId"]
+        ),
+        tool(
+            "agent.create",
+            "Create a specialist identity (active coordinator generation only).",
+            &[
+                KEY,
+                (
+                    "requestId",
+                    "string",
+                    "Owner's pending agent request to fulfil"
+                ),
+                ("definitionId", "string", "Profile definition to start from"),
+                ("name", "string", "Display name"),
+                ("avatar", "string", "Avatar"),
+                ("role", "string", "Role summary"),
+                ("instructions", "string", "Standing instructions"),
+                ("runtime", "string", "Runtime"),
+                ("model", "string", "Model"),
+                ("environment", "string", "Environment"),
+                ("skillRefs", "string[]", "Skills"),
+                ("toolRequests", "string[]", "Requested tools"),
+                ("costConstraints", "object", "Cost limits"),
+                ("delegationLimits", "object", "Delegation limits"),
+                (
+                    "temporaryIssueId",
+                    "string",
+                    "Issue for a temporary specialist"
+                ),
+            ],
+            &["idempotencyKey"]
+        ),
+        tool(
+            "roster.set",
+            "Set the lead specialist's authorized delegation roster (active coordinator generation only).",
+            &[
+                KEY,
+                ("assignmentId", "string", "Lead assignment ID"),
+                ("expectedRosterVersion", "integer", "Current roster version"),
+                ("memberProfileIds", "string[]", "Specialist profile IDs"),
+            ],
+            &["assignmentId", "expectedRosterVersion", "memberProfileIds"]
+        ),
+        tool(
+            "assignment.delegate",
+            "Delegate a sub-task to a rostered specialist (lead specialist only; requires >= 2 roster members).",
+            &[
+                KEY,
+                ("assignmentId", "string", "Lead assignment ID"),
+                (
+                    "targetProfileId",
+                    "string",
+                    "Rostered specialist profile ID"
+                ),
+                ("instructions", "string", "What the specialist should do"),
+                ("dispatchNow", "boolean", "Dispatch immediately"),
+            ],
+            &["assignmentId", "targetProfileId"]
+        ),
+        tool(
+            "assignment.dispatch",
+            "Dispatch a pending delegated handoff after rechecking roster threshold and policy.",
+            &[KEY, ("assignmentId", "string", "Delegated assignment ID"),],
+            &["assignmentId"]
+        ),
+        tool(
+            "action.request",
+            "Evaluate authority for an action and create a persistent Inbox decision when policy requires ask.",
+            &[
+                KEY,
+                ("projectKey", "string", "Project key"),
+                ("issueId", "string", "Issue ID"),
+                ("scopeId", "string", "Scope ID"),
+                ("action", "string", "Action name"),
+                ("targetDigest", "string", "Digest of the exact target"),
+                ("targetSummary", "string", "Human-readable target"),
+                ("consequence", "string", "What happens if approved"),
+                ("threadId", "string", "Conversation thread"),
+                ("iteration", "integer", "Iteration number"),
+                ("expiresInSeconds", "integer", "Decision lifetime"),
+            ],
+            &["projectKey", "action", "targetDigest"]
+        ),
+        tool(
+            "action.execute",
+            "Execute an action after rechecking current project policy and exact decision grant.",
+            &[
+                KEY,
+                ("projectKey", "string", "Project key"),
+                ("issueId", "string", "Issue ID"),
+                ("scopeId", "string", "Scope ID"),
+                ("action", "string", "Action name"),
+                ("targetDigest", "string", "Digest of the exact target"),
+                ("decisionId", "string", "Approved decision"),
+            ],
+            &["projectKey", "action", "targetDigest"]
+        ),
+        tool(
+            "decision.list",
+            "List persistent Inbox decisions.",
+            &[("status", "string", "Filter by status, e.g. pending"),],
+            &[]
+        ),
+        tool(
+            "decision.resolve",
+            "Approve or decline a persistent Inbox decision (owner only).",
+            &[
+                KEY,
+                ("decisionId", "string", "Decision ID"),
+                ("expectedVersion", "integer", "Current decision version"),
+                ("choice", "string", "approve or decline"),
+                ("targetDigest", "string", "Digest of the exact target"),
+                ("note", "string", "Note"),
+            ],
+            &["decisionId", "expectedVersion", "choice", "targetDigest"]
+        ),
+        tool(
+            "decision.revoke",
+            "Revoke an existing Inbox decision (owner only).",
+            &[
+                KEY,
+                ("decisionId", "string", "Decision ID"),
+                ("expectedVersion", "integer", "Current decision version"),
+                ("reason", "string", "Reason"),
+            ],
+            &["decisionId", "expectedVersion"]
+        ),
+        tool(
+            "message.send",
+            "Send an ACL-checked, idempotent direct peer message on an issue.",
+            &[
+                KEY,
+                ("issueId", "string", "Issue ID"),
+                ("recipientActorId", "string", "Recipient actor ID"),
+                ("body", "string", "Message text"),
+                ("replyToId", "string", "Message replied to"),
+                ("artifactRef", "string", "Referenced artifact"),
+            ],
+            &["idempotencyKey", "issueId", "recipientActorId", "body"]
+        ),
+        tool(
+            "message.list",
+            "List direct peer messages on an issue (requires active issue access).",
+            &[("issueId", "string", "Issue ID"),],
+            &["issueId"]
+        ),
+        tool(
+            "issue.access.revoke",
+            "Revoke an actor's direct access to an issue.",
+            &[
+                KEY,
+                ("issueId", "string", "Issue ID"),
+                ("actorId", "string", "Actor whose access is revoked"),
+            ],
+            &["issueId", "actorId"]
+        ),
     ])
 }
 
@@ -227,13 +442,23 @@ async fn dispatch_tool(actor: &auth::Actor, name: &str, args: Value) -> Result<V
     }
 }
 
-pub async fn handle(actor: &auth::Actor, raw: Value) -> Result<Value> {
+/// Handle one JSON-RPC message. `None` means a notification (no `id`), which MCP
+/// Streamable HTTP acknowledges with `202 Accepted` and no body.
+pub async fn handle(actor: &auth::Actor, raw: Value) -> Result<Option<Value>> {
+    let notification = raw.is_object() && raw.get("id").is_none();
     let req = match serde_json::from_value::<RpcRequest>(raw) {
         Ok(r) if r.jsonrpc == "2.0" => r,
-        _ => return Ok(rpc_err(Value::Null, -32600, "Invalid Request", None)),
+        _ => return Ok(Some(rpc_err(Value::Null, -32600, "Invalid Request", None))),
     };
+    if notification {
+        return Ok(None);
+    }
+    respond(actor, req).await.map(Some)
+}
 
+async fn respond(actor: &auth::Actor, req: RpcRequest) -> Result<Value> {
     match req.method.as_str() {
+        "ping" => Ok(rpc_ok(req.id, json!({}))),
         "initialize" => Ok(rpc_ok(
             req.id,
             json!({

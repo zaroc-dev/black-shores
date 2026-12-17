@@ -34,7 +34,7 @@ In development, the API uses a loopback owner stub. Keep the web server and API 
 
 With `tools/dev` (fixture mode):
 
-- Home shows recent artifacts and fixture conversations and decisions. Without `BS_COORDINATOR`, Shorekeeper is not connected and the composer is disabled; manual board and review actions remain usable.
+- Home shows recent artifacts and fixture conversations and decisions. Until a coordinator is connected under Integrations (or with `BS_COORDINATOR`), Shorekeeper is not connected and the composer is disabled; manual board and review actions remain usable. The same page issues the coordinator's Black Shores token.
 - Open Atlas, expand **1/2 subissues**, and filter by Blocked. The matching child stays visible in its parent's column.
 - Create an issue, set its priority, authorize it into Todo, and assign **Demo specialist** to start a fixture run. Refresh the browser while it runs; the issue eventually enters In review.
 - Open WEB-1, inspect Dashboard v1, and request changes with “Narrow the sidebar.” Reopen after the run finishes and compare v2 with v1. The original feedback and both retained revisions remain available.
