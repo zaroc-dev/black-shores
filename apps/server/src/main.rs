@@ -3,6 +3,10 @@ mod auth;
 #[cfg(test)]
 mod auth_tests;
 mod commands;
+mod conversations;
+#[cfg(test)]
+mod conversations_tests;
+mod coordinator;
 mod epics;
 #[cfg(test)]
 mod epics_tests;
@@ -55,7 +59,7 @@ async fn ready() -> (StatusCode, &'static str) {
         connect()
             .await?
             .query_one(
-                "SELECT version FROM schema_migrations WHERE version = 6",
+                "SELECT version FROM schema_migrations WHERE version = 7",
                 &[],
             )
             .await?;
@@ -112,6 +116,7 @@ async fn migrate() -> Result<()> {
         (4, include_str!("../migrations/004_epics.sql")),
         (5, include_str!("../migrations/005_scopes_dependencies.sql")),
         (6, include_str!("../migrations/006_auth.sql")),
+        (7, include_str!("../migrations/007_conversations.sql")),
     ] {
         if tx
             .query_opt(
@@ -179,6 +184,7 @@ fn configure() -> Result<()> {
         return Err("BS_FIXTURES=demo requires BS_AUTH_MODE=local_test_stub".into());
     }
     auth::set_mode(mode);
+    coordinator::install(coordinator::from_env(mode == auth::Mode::LocalTestStub)?);
     auth::validate_settings()
 }
 
@@ -229,11 +235,21 @@ async fn serve(listener: TcpListener) -> Result<()> {
         fake::drain().await?;
     }
     let worker = async {
+        let mut tick: u64 = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(300)).await;
             if fixtures && let Err(e) = fake::drain().await {
                 eprintln!("Fixture run pending: {e:?}");
             }
+            if tick.is_multiple_of(50) {
+                conversations::refresh_health().await;
+            }
+            if tick.is_multiple_of(3)
+                && let Err(e) = conversations::dispatch().await
+            {
+                eprintln!("Conversation delivery pending: {e:?}");
+            }
+            tick += 1;
         }
     };
     let server =

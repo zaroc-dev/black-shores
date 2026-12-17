@@ -13,6 +13,11 @@ A deployment runs the API binary directly with its defaults: authentication requ
 | `BS_COOKIE_SECURE` | unset | Set to `1` behind HTTPS so the session cookie is `Secure` and `__Host-` prefixed. |
 | `BS_TRUSTED_ORIGINS` | unset | Comma-separated exact origins (`https://host`) accepted in addition to the request `Host`. Needed only if the proxy rewrites `Host`. |
 
+| `BS_COORDINATOR` | unset | `hermes` connects an existing Hermes Agent API server. `fake` is a deterministic test adapter, allowed only with the stub. Unset: messages cannot be sent. |
+| `BS_COORDINATOR_URL` | `http://127.0.0.1:8642` | Base URL of the Hermes API server. |
+| `BS_COORDINATOR_KEY_FILE` | — | File holding the Hermes `API_SERVER_KEY` (mode 600). Required for `hermes`. |
+| `BS_COORDINATOR_NAME` | `Shorekeeper` | Name shown for the coordinator. |
+
 The reverse proxy must pass the original `Host` header (for nginx, `proxy_set_header Host $host;`) so the origin check can compare it with `Origin`. Restrict access to your private network or VPN at the proxy as an additional layer; authentication does not replace it.
 
 ## First start
@@ -25,3 +30,7 @@ Then create the owner account in one of two ways:
 - Or pipe a password into `black-shores set-owner-password`. The same command resets a forgotten password and signs out every session.
 
 Sign out and change the password under Settings.
+
+## Coordinator
+
+Black Shores does not start or manage the coordinator. To connect Hermes Agent, enable its API server (`API_SERVER_ENABLED=true` and an `API_SERVER_KEY` of at least 16 characters in its `.env`; Hermes silently skips the API server with a shorter key), restart its gateway, and put the same key in the file named by `BS_COORDINATOR_KEY_FILE`. Each Black Shores thread uses its own Hermes API session, so these conversations do not mix with Discord or other surfaces.

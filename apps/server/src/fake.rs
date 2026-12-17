@@ -157,23 +157,6 @@ pub async fn finish(tx: &Transaction<'_>, id: &str, run: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn conversations() -> Value {
-    json!({
-        "coordinator":{"name":"Shorekeeper","online":false},
-        "primaryId":"primary",
-        "threads":[
-            {"id":"primary","kind":"primary","title":"Home","messages":[
-                {"role":"owner","text":"What is pending?"},
-                {"role":"coordinator","text":"Two layout choices need your review."}
-            ]},
-            {"id":"layout","kind":"dedicated","title":"Dashboard layout","messages":[
-                {"role":"owner","text":"Keep the dashboard compact."},
-                {"role":"coordinator","text":"We can narrow the sidebar and simplify the labels."}
-            ]}
-        ]
-    })
-}
-
 pub fn decisions() -> Value {
     json!({"decisions":[
         {"id":"d1","threadId":"layout","iteration":1,"issueKey":"WEB-1",

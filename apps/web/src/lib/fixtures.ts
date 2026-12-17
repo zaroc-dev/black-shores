@@ -136,6 +136,23 @@ export type PendingDecision = {
 export type ThreadMessage = {
   role: 'owner' | 'coordinator';
   text: string;
+  id?: string;
+  /** Owner messages: queued, delivering, delivered or failed. Replies: received. */
+  state?: 'queued' | 'delivering' | 'delivered' | 'failed' | 'received';
+  error?: string | null;
+  replyTo?: string | null;
+  /** Which adapter produced a reply: hermes (live), fake (test) or fixture. */
+  adapter?: string | null;
+};
+
+export type Turn = {
+  text: string;
+  reply: string;
+  /** Persisted owner message, when the conversation comes from the API. */
+  id?: string;
+  state?: ThreadMessage['state'];
+  error?: string | null;
+  replyAdapter?: string | null;
 };
 
 export type Thread = {
@@ -144,7 +161,7 @@ export type Thread = {
   title: string;
   archived: boolean;
   draft: string;
-  turns: { text: string; reply: string }[];
+  turns: Turn[];
   messages?: ThreadMessage[];
 };
 
@@ -180,6 +197,9 @@ export type CredentialBinding = {
 
 export type WorkspaceData = {
   coordinatorName: string;
+  /** API mode: an adapter is configured, and whether it is the real coordinator. */
+  coordinatorConfigured?: boolean;
+  coordinatorLive?: boolean;
   projects: Project[];
   agents: AgentProfile[];
   issues: Issue[];

@@ -14,6 +14,7 @@ impl Drop for ModeGuard {
     fn drop(&mut self) {
         auth::set_mode(auth::Mode::LocalTestStub);
         set_fixtures(true);
+        coordinator::uninstall();
         auth::reset_failures();
     }
 }
@@ -441,9 +442,12 @@ async fn upgrade_removes_demonstration_data() -> Result<()> {
     let board = crate::tests::get("projects/REAL/board").await;
     assert_eq!(board["profiles"], json!([]));
     assert_eq!(board["issues"][0]["title"], "Keep me");
+    let conversations = crate::tests::get("conversations").await;
+    assert_eq!(conversations["threads"].as_array().unwrap().len(), 1);
+    assert_eq!(conversations["threads"][0]["messages"], json!([]));
     assert_eq!(
-        crate::tests::get("conversations").await["threads"],
-        json!([])
+        conversations["primaryId"],
+        conversations["threads"][0]["id"]
     );
     assert_eq!(crate::tests::get("decisions").await["decisions"], json!([]));
     assert_eq!(crate::tests::get("artifacts").await["artifacts"], json!([]));

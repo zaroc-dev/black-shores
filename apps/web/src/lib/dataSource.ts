@@ -25,6 +25,10 @@ export type ConflictCode =
   | 'epic_not_empty'
   | 'dependency_cycle'
   | 'dependency_blocked'
+  | 'archived_thread'
+  | 'stale_primary'
+  | 'coordinator_unavailable'
+  | 'not_failed'
   | 'conflict';
 
 export class DataSourceError extends Error {
@@ -238,9 +242,21 @@ export type BoardSnapshot = {
 export type ConversationsSnapshot = {
   coordinatorName: string;
   online: boolean;
+  configured?: boolean;
+  live?: boolean;
   primaryId: string;
   threads: Thread[];
 };
+
+export type SendMessageCommand = { threadId: string; text: string; idempotencyKey: string };
+export type NewPrimaryCommand = { expectedPrimaryId: string; idempotencyKey: string };
+export type BranchThreadCommand = {
+  sourceThreadId: string;
+  sourceMessageId?: string;
+  title: string;
+  idempotencyKey: string;
+};
+export type RetryMessageCommand = { messageId: string; idempotencyKey: string };
 
 export interface DataSource {
   readonly kind: 'local' | 'http';
@@ -252,6 +268,11 @@ export interface DataSource {
   loadArtifacts(issueId?: string): Promise<ArtifactRecord[]>;
   loadRevisionFileText(url: string): Promise<string>;
   loadConversations(): Promise<ConversationsSnapshot>;
+  /** Persistent conversations (API only); the browser demo simulates them locally. */
+  sendMessage?(cmd: SendMessageCommand): Promise<{ messageId: string; thread: Thread }>;
+  newPrimary?(cmd: NewPrimaryCommand): Promise<{ primaryId: string }>;
+  branchThread?(cmd: BranchThreadCommand): Promise<Thread>;
+  retryMessage?(cmd: RetryMessageCommand): Promise<Thread>;
   loadDecisions(): Promise<PendingDecision[]>;
   createIssue(cmd: CreateIssueCommand): Promise<Issue>;
   moveIssue(cmd: MoveIssueCommand): Promise<Issue>;

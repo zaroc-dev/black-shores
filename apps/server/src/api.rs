@@ -112,6 +112,22 @@ pub fn router() -> Router {
         .route("/api/revisions/{id}", get(revision))
         .route("/api/revisions/{id}/files/{name}", get(file))
         .route("/api/conversations", get(conversations))
+        .route(
+            "/api/conversations/new",
+            post(conversation).with_state("conversation.new"),
+        )
+        .route(
+            "/api/conversations/{id}/messages",
+            post(conversation).with_state("conversation.send"),
+        )
+        .route(
+            "/api/conversations/{id}/branch",
+            post(conversation).with_state("conversation.branch"),
+        )
+        .route(
+            "/api/messages/{id}/retry",
+            post(conversation).with_state("conversation.retry"),
+        )
         .route("/api/decisions", get(decisions))
         .route("/api/auth/session", get(auth::session))
         .route("/api/auth/login", post(auth::login))
@@ -330,15 +346,20 @@ async fn file(Path((id, name)): Path<(String, String)>) -> Result<Response> {
 }
 
 async fn conversations() -> Reply {
-    database().await?;
-    if crate::fixtures_enabled() {
-        return Ok(Json(fake::conversations()));
-    }
-    Ok(Json(json!({
-        "coordinator": {"name": "Shorekeeper", "online": false},
-        "primaryId": null,
-        "threads": []
-    })))
+    crate::conversations::list().await.map(Json)
+}
+
+async fn conversation(
+    State(op): State<&'static str>,
+    who: Option<Extension<auth::Actor>>,
+    target: Option<Path<String>>,
+    body: std::result::Result<Json<Value>, JsonRejection>,
+) -> Reply {
+    let Json(body) = body.map_err(|_| invalid())?;
+    let target = target.map(|Path(t)| t).unwrap_or_default();
+    crate::conversations::submit(&actor(who), op, &target, body)
+        .await
+        .map(Json)
 }
 
 async fn decisions() -> Reply {

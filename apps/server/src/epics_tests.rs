@@ -41,7 +41,7 @@ async fn pc02b_01_create_list_epics_migration_and_board() -> Result<()> {
         .into_iter()
         .map(|r| r.get(0))
         .collect();
-    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7]);
 
     // Create a project with zero issues.
     let proj = post(
