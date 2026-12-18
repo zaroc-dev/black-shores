@@ -129,6 +129,11 @@ test.describe.serial('Knowledge vault (PC-10)', () => {
       expect(res.ok(), await res.text()).toBeTruthy();
     }
     await page.reload();
+    // The prerendered Inbox button is visible before hydration; wait for client-only project
+    // tabs so the click is not lost under load.
+    await expect(
+      page.locator('.tabs').getByRole('button', { name: 'Knowledge', exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: /^Inbox, \d+ pending$/ }).click();
     const card = page.getByLabel('Question on WEB-1');
     await expect(card).toHaveCount(1);
