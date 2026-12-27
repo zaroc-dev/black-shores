@@ -1,6 +1,6 @@
 use crate::{
     api::{Error, Result, database, forbidden, invalid, missing},
-    epics, fake, projects, scopes,
+    epics, fake, projects, scopes, worker,
 };
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -354,6 +354,9 @@ async fn apply(
             if matches!(action.as_str(), "authorize" | "resolve") {
                 scopes::ensure_dependencies_done(tx, id).await?;
             }
+            if matches!(action.as_str(), "withdraw" | "cancel") {
+                worker::cancel_queued(tx, id, &action).await?;
+            }
             let changed = tx
                 .execute(
                     "WITH siblings AS (
@@ -444,9 +447,19 @@ async fn apply(
                     if projects::issue_project_archived(tx, id).await? {
                         return Err(conflict("archived_project"));
                     }
+                    // The follow-up goes to the specialist that produced this issue's work.
+                    let profile: String = tx
+                        .query_one(
+                            "SELECT coalesce(assignee_profile_id, 'fake') FROM issue WHERE id = $1",
+                            &[&id],
+                        )
+                        .await?
+                        .get(0);
                     (
                         "revision.changes_requested",
-                        Some(assign_profile(tx, id, "fake", Some(&revision_id), &feedback).await?),
+                        Some(
+                            assign_profile(tx, id, &profile, Some(&revision_id), &feedback).await?,
+                        ),
                     )
                 }
                 _ => return Err(invalid()),
@@ -588,6 +601,7 @@ async fn assign_profile(
         .get(0);
 
     if profile_id == "fake" {
+        worker::cancel_queued(tx, id, "superseded").await?;
         tx.execute(
             "INSERT INTO run(issue_id,assignment_id) VALUES ($1,$2)",
             &[&id, &assignment],
@@ -602,11 +616,12 @@ async fn assign_profile(
         )
         .await?;
     } else {
-        // Real specialist profiles record an authorized assignment with pinned profile
-        // version and snapshot without fabricating a fixture run (real workers land in PC-07).
+        // Other profiles queue a run with a pinned manifest for a leased worker. Nothing
+        // executes until an eligible worker claims it.
+        worker::enqueue(tx, id, &assignment).await?;
         tx.execute(
             "UPDATE issue
-             SET status = CASE WHEN status = 'backlog' THEN 'todo' ELSE status END,
+             SET status = CASE WHEN status IN ('backlog', 'in_review') THEN 'todo' ELSE status END,
                  assignee_profile_id = $2
              WHERE id = $1",
             &[&id, &profile_id],

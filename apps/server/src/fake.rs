@@ -65,6 +65,8 @@ pub async fn drain() -> crate::Result<()> {
             "SELECT r.id,i.id,i.version
             FROM run r
             JOIN issue i ON i.id=r.issue_id
+            -- Only the fixture profile runs in process; other profiles wait for a leased worker.
+            JOIN assignment a ON a.id=r.assignment_id AND a.profile_id='fake'
             WHERE r.state='running' AND r.started_at<=now()-interval '2 seconds'
             ORDER BY r.started_at,r.id",
             &[],

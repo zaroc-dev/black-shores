@@ -10,6 +10,7 @@ import {
   type AssignIssueCommand,
   type BoardSnapshot,
   type CompleteIssueCommand,
+  type RunControlCommand,
   type ConflictCode,
   type ConversationsSnapshot,
   type CreateEpicCommand,
@@ -1418,6 +1419,13 @@ export class HttpDataSource implements DataSource {
       },
     );
     return mapIssues([resp.issue])[0];
+  }
+
+  async controlRun(cmd: RunControlCommand): Promise<void> {
+    await this.requestJson(`/api/runs/${encodeURIComponent(cmd.runId)}/${cmd.action}`, {
+      method: 'POST',
+      body: JSON.stringify({ idempotencyKey: cmd.idempotencyKey }),
+    });
   }
 }
 

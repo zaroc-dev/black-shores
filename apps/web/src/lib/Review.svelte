@@ -44,6 +44,34 @@
   // and completion on retained evidence stay available.
   const archived = $derived(i ? ui.archived(i.key) : false);
   const waitingOn = $derived(i ? ui.openPrerequisites(i) : []);
+  // A leased run (fake or real adapter), as opposed to the in-process fixture demo.
+  const leased = $derived(ui.isHttp && i?.run && i.run.adapterOrigin !== 'fixture' ? i.run : undefined);
+  const waitingText: Record<string, string> = {
+    missing_capability: 'no registered worker offers this runtime and environment',
+    local_only: 'this task must stay local and only cloud-inference workers match',
+    cloud_not_authorized: 'cloud inference is not allowed by the project policy',
+    budget_required: 'direct API billing needs spend authority and a profile budget',
+    isolation_unverified: 'real adapters stay disabled until the isolation trial passes',
+    wake_required: 'the only matching worker is an offline desktop; waking needs approval',
+    worker_offline: 'every matching worker is offline',
+    at_capacity: 'every matching worker is at capacity',
+    policy_denied: 'the project policy denies running authorized work',
+    approval_required: 'the project policy asks for approval before running',
+    missing_skill: 'a selected skill has no published revision',
+    stale_scope: 'the scope changed after this run was queued',
+    dependencies_open: 'a prerequisite is not done',
+    issue_not_ready: 'the issue is not in Todo',
+    archived_project: 'the project is archived',
+  };
+  const reasonText = (r?: string | null) =>
+    r ? (waitingText[r] ?? r) : 'an eligible worker can start it on its next claim';
+  // Load the run behind a queued or blocked card once per issue version.
+  $effect(() => {
+    if (!ui.isHttp || !i || !['Todo', 'Blocked'].includes(i.state)) return;
+    void i.version;
+    const target = i;
+    untrack(() => void ui.loadRun(target));
+  });
   const incomplete = $derived(
     children.some((c) => c.state !== 'Done') || Boolean(blockingDecision) || Boolean(i?.blockedReason),
   );
@@ -662,7 +690,32 @@
         {#if !ui.isHttp && !i.agent}<p class="text-muted-foreground">
             Choose an assignee in Overview to begin.
           </p>{/if}
-        {#if ui.isHttp}
+        {#if leased?.state === 'queued'}
+          <small role="status" data-testid="run-waiting">
+            Queued for a worker (attempt {leased.attempt ?? 1}). Waiting: {reasonText(
+              leased.waitingReason,
+            )}.
+          </small>
+          <Button
+            size="lg"
+            variant="outline"
+            class="self-start"
+            disabled={ui.busy}
+            onclick={() => void ui.controlRun(i, 'stop')}
+          >
+            <Square />Withdraw queued run
+          </Button>
+        {:else if leased && ['failed', 'stopped', 'lost'].includes(leased.state)}
+          <small role="status">Attempt {leased.attempt ?? 1} {leased.state}.</small>
+          <Button
+            size="lg"
+            class="self-start"
+            disabled={ui.busy || archived}
+            onclick={() => void ui.controlRun(i, 'retry')}
+          >
+            <Play />Retry run (attempt {(leased.attempt ?? 1) + 1})
+          </Button>
+        {:else if ui.isHttp}
           <Button
             size="lg"
             class="self-start"
@@ -677,10 +730,25 @@
           </Button>
         {/if}
       {:else if i.state === 'In progress'}
-        {#if ui.isHttp}
+        {#if leased}
+          <small role="status" data-testid="run-status">
+            {leased.message} · {leased.adapterOrigin === 'fake'
+              ? 'deterministic fake adapter'
+              : 'provider adapter'} · attempt {leased.attempt ?? 1}
+          </small>
+          <Button
+            size="lg"
+            variant="outline"
+            class="self-start"
+            disabled={ui.busy}
+            onclick={() => void ui.controlRun(i, 'stop')}
+          >
+            <Square />Stop run
+          </Button>
+        {:else if ui.isHttp}
           <small>
             {i.run
-              ? `${i.run.message} (${i.run.progress}%) — waiting for fixture completion.`
+              ? `${i.run.message} (${i.run.progress ?? 0}%) — waiting for fixture completion.`
               : 'Waiting for fixture run to finish…'}
           </small>
         {:else}
@@ -804,6 +872,29 @@
           View latest revision
         </Button>
       {:else if i.state === 'Blocked' && (ui.isHttp || !decision)}
+        {#if leased?.state === 'lost' && leased.outputs?.length && !leased.reconciled}
+          <small role="status">
+            The worker's lease was lost after it uploaded {leased.outputs.length} output(s). Submit them for
+            review once instead of redoing the work.
+          </small>
+          <Button
+            size="lg"
+            class="self-start"
+            disabled={ui.busy || archived}
+            onclick={() => void ui.controlRun(i, 'reconcile')}
+          >
+            Submit retained output
+          </Button>
+        {:else if leased && ['failed', 'stopped', 'lost'].includes(leased.state)}
+          <Button
+            size="lg"
+            class="self-start"
+            disabled={ui.busy || archived}
+            onclick={() => void ui.controlRun(i, 'retry')}
+          >
+            <Play />Retry run (attempt {(leased.attempt ?? 1) + 1})
+          </Button>
+        {/if}
         {#if ui.isHttp}
           <Button
             size="lg"

@@ -74,6 +74,12 @@ No backend is formally selected (`backend_selected: null`) and untrusted executi
 5. **Preview gateway and services (E8.4, E9, [R6](previews.md#r6--supporting-services-trial)):** live reload through the authenticated gateway with outbound network disabled, the [ADR-0017](../adr/0017-preview-services.md) devenv and plain-start entry points, and no orphan process or stale route after stop.
 6. **Cgroup resource limits and NixOS parity (E8.5, E9):** cgroup-backed CPU, memory and PID limits under live worker execution and a repeat run of `tools/trial_isolation.py --require-sandbox` on NixOS.
 
+## Worker gate (PC-07)
+
+The server-side lease protocol is in place ([Leased workers](../api.md#leased-workers-pc-07)). Real adapters can register, but the server refuses every claim with `isolation_unverified` until this trial selects a backend. Only the deterministic fake adapter over trusted synthetic fixtures runs, so no agent or task-supplied command executes on a host yet.
+
+The worker process (`apps/worker`) launches tasks through a `Launcher` interface. Its only implementation runs the compiled-in fixture scripts with a cleared environment and its own process group, and refuses real adapters with `isolation_unverified`. The trial's sandbox launcher plugs in there. Without a PID namespace, a background descendant can outlive a crashed worker until the worker restarts and stops it.
+
 ## References
 
 The [Nix develop manual](https://nix.dev/manual/nix/stable/command-ref/new-cli/nix3-develop) describes default and named shell selection. [Nix shell initialization](https://github.com/NixOS/nix/blob/master/src/nix/develop.cc) includes hook execution. [Nixpak](https://github.com/nixpak/nixpak) documents executable wrapping and runtime bind paths. [Bubblewrap](https://github.com/containers/bubblewrap#sandbox-security) explains the caller's responsibility for sandbox policy.

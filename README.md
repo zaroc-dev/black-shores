@@ -2,7 +2,7 @@
 
 A self-hosted workspace for assigning work to agents and reviewing what they produce. A project can be a repository, a university module, a trip or a design for a 3D printer. You own the priorities and decide what ships.
 
-**Persistent prototype.** The SvelteKit UI uses the Axum API and PostgreSQL for projects, epics, the board, issues, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. The owner signs in with a password; sessions are stored server-side. A real installation starts empty. Home conversations persist and are delivered to an existing coordinator (Hermes Agent) when one is configured. Agent execution, forges, remote hosts, schedulers and external accounts are not connected yet.
+**Persistent prototype.** The SvelteKit UI uses the Axum API and PostgreSQL for projects, epics, the board, issues, artifacts, immutable revisions and reviews. Work survives browser refreshes and API restarts. The owner signs in with a password; sessions are stored server-side. A real installation starts empty. Home conversations persist and are delivered to an existing coordinator (Hermes Agent) when one is configured. A registered worker can lease queued runs through a fenced protocol, but only the deterministic fake adapter executes; real agent adapters stay disabled until the isolation trial passes. Forges, remote hosts, schedulers and external accounts are not connected yet.
 
 For local development and tests, `tools/dev` runs with deterministic fixtures (`BS_FIXTURES=demo`): example projects, a demo specialist that produces trusted HTML and Markdown outputs without calling a model, and fixture conversations and decisions. Set `BS_COORDINATOR=fake` to try sending with a deterministic test coordinator, clearly labelled as not live. Fixture mode also uses a loopback owner stub instead of sign-in (`BS_AUTH_MODE=local_test_stub`). Deployments never enable either; see [deployment](docs/deploy.md).
 
@@ -41,6 +41,8 @@ With `tools/dev` (fixture mode):
 - Accept v2: the issue stays In review. Choose **Complete issue** separately to move it to Done. Browse both revisions in Artifacts with **Show all revisions** enabled.
 - Open Shopping report under Artifacts. This Markdown deliverable supports review and completion without Git metadata.
 - In an issue's Overview, choose **Edit scope** to change its title, description or acceptance criteria. Saving creates a new immutable scope and returns the issue to Backlog; an earlier accepted revision stays in history but no longer completes it. Choose **Edit prerequisites** to require other issues in the same project. Authorizing, starting, requesting changes and completing wait until every prerequisite is Done. Both are locked during a run and in archived projects. Nothing starts automatically.
+
+To run the separate fixture worker, register a worker under the API (`POST /api/workers`), save the token to a file with mode 600 and start `cargo run -p black-shores-worker` with `BS_WORKER_SERVER=http://127.0.0.1:3210`, `BS_WORKER_TOKEN_FILE` and `BS_WORKER_STATE_DIR` set. Assign a non-fixture profile to queue a run. See [worker process](docs/api.md#worker-process).
 
 See the [local API contract](docs/api.md) for available operations and error responses. Real model execution, live coordinator chat, forge delivery, host control, knowledge/skills services and scheduled automations are not connected in this slice.
 

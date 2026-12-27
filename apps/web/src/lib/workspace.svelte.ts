@@ -956,7 +956,11 @@ export class Workspace {
         this.pendingAssignee = '';
         if (this.isHttp) {
           await this.refresh();
-          this.toast(`Assigned ${resolvedName}. Fixture run started.`);
+          this.toast(
+            resolvedId === 'fake'
+              ? `Assigned ${resolvedName}. Fixture run started.`
+              : `Assigned ${resolvedName}. Queued for a worker.`,
+          );
         }
         return true;
       },
@@ -1087,6 +1091,41 @@ export class Workspace {
       }
       return true;
     });
+    return Boolean(result);
+  }
+
+  /** Load the latest run of one issue, including why a queued run is waiting. */
+  async loadRun(i: Issue): Promise<void> {
+    if (!this.isHttp) return;
+    try {
+      i.run = await this.source.loadIssueRun(i.id);
+    } catch {
+      // The panel keeps its last known run; the next refresh retries.
+    }
+  }
+
+  async controlRun(i: Issue, action: 'stop' | 'retry' | 'reconcile'): Promise<boolean> {
+    const control = this.source.controlRun;
+    if (!control || !i.run || this.stale || this.busy) return false;
+    const command = { expectedVersion: i.version, issueId: i.id, issueKey: i.key, runId: i.run.id };
+    const done = {
+      stop: 'Run stopped.',
+      retry: 'Run queued for another attempt.',
+      reconcile: 'Retained output submitted for review.',
+    }[action];
+    const result = await this.runMutation(
+      `run.${action}`,
+      command,
+      async (cmd) => {
+        await control.call(this.source, { ...cmd, action });
+        await this.refresh();
+        const latest = this.findOptional(i.key);
+        if (latest) await this.loadRun(latest);
+        this.toast(done);
+        return true;
+      },
+      `${i.run.id}:${i.run.state}`,
+    );
     return Boolean(result);
   }
 
