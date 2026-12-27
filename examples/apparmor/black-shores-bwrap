@@ -1,0 +1,26 @@
+# Proposed owner-reviewed AppArmor profile for Black Shores direct Bubblewrap trial (PC-06).
+#
+# IMPORTANT RISK SCOPE (pending explicit owner risk acceptance in docs/questions.md):
+# This exact-path profile attaches to the general launcher /usr/bin/bwrap with
+# flags=(unconfined) and userns,. It is NOT worker-only: every local caller able to
+# execute /usr/bin/bwrap—and inherited programs launched under /usr/bin/bwrap unless
+# the caller passes --disable-userns or the child transitions to another profile—gains
+# userns creation. Direct unconfined processes that do not invoke /usr/bin/bwrap remain
+# subject to kernel.apparmor_restrict_unprivileged_userns=1.
+#
+# Setup is blocked until the owner explicitly accepts this risk in docs/questions.md
+# and verifies no conflicting /usr/bin/bwrap profile exists in /etc/apparmor.d/.
+#
+# Install (only after owner risk acceptance and conflict preflight): see docs/worker-isolation-setup.md
+# Rollback (never delete /etc/apparmor.d/local/black-shores-bwrap):
+#   sudo apparmor_parser -R /etc/apparmor.d/black-shores-bwrap && sudo rm -f /etc/apparmor.d/black-shores-bwrap
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile black-shores-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See /etc/apparmor.d/local/README for details.
+  include if exists <local/black-shores-bwrap>
+}
