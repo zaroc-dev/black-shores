@@ -39,12 +39,15 @@ mod skills;
 mod skills_tests;
 #[cfg(test)]
 mod tests;
+mod worker;
+#[cfg(test)]
+mod worker_tests;
 use axum::{http::StatusCode, routing::get};
 use std::{env, error::Error, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 use tokio_postgres::{Client, Config, NoTls};
 
-pub(crate) const LATEST_MIGRATION: i32 = 15;
+pub(crate) const LATEST_MIGRATION: i32 = 16;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -164,6 +167,7 @@ async fn migrate() -> Result<()> {
         ),
         (14, include_str!("../migrations/014_skill_drafts.sql")),
         (15, include_str!("../migrations/015_forge_credentials.sql")),
+        (16, include_str!("../migrations/016_worker_leases.sql")),
     ] {
         if tx
             .query_opt(
@@ -295,6 +299,9 @@ async fn serve(listener: TcpListener) -> Result<()> {
             tokio::time::sleep(Duration::from_millis(300)).await;
             if fixtures && let Err(e) = fake::drain().await {
                 eprintln!("Fixture run pending: {e:?}");
+            }
+            if let Err(e) = worker::expire_leases().await {
+                eprintln!("Lease expiry pending: {e:?}");
             }
             if tick.is_multiple_of(50) {
                 conversations::refresh_health().await;

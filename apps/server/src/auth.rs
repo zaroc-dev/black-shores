@@ -235,6 +235,11 @@ const PUBLIC: &[&str] = &[
     "/api/auth/logout",
 ];
 
+/// The only routes a worker token may call: claim and its own leased run's reports.
+fn worker_route(path: &str) -> bool {
+    path == "/api/worker/claim" || path.starts_with("/api/worker/runs/")
+}
+
 /// Resolve the authenticated actor (bearer service token or owner cookie session) for every route.
 pub async fn guard(mut req: Request, next: Next) -> Response {
     if let Some(token) = bearer_token(req.headers()) {
@@ -243,6 +248,14 @@ pub async fn guard(mut req: Request, next: Next) -> Response {
                 return Ok(next.run(req).await);
             }
             let actor = verify_bearer(&token).await?;
+            if actor.kind == "worker" && !worker_route(req.uri().path()) {
+                // A worker token authorizes the lease protocol and nothing else: no
+                // reads, actions, events, MCP or supervisory commands.
+                return Err(Error(
+                    StatusCode::FORBIDDEN,
+                    json!({ "error": "forbidden", "reason": "worker_scope" }),
+                ));
+            }
             req.extensions_mut().insert(actor);
             Ok::<_, Error>(next.run(req).await)
         }

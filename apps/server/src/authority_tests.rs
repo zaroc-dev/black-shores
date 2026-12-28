@@ -17,7 +17,12 @@ impl Drop for AuthorityTestGuard {
     }
 }
 
-async fn send_http(method: &str, path: &str, body: Value, bearer: Option<&str>) -> (u16, Value) {
+pub(crate) async fn send_http(
+    method: &str,
+    path: &str,
+    body: Value,
+    bearer: Option<&str>,
+) -> (u16, Value) {
     let mut req = Request::builder()
         .method(method)
         .uri(format!("/api/{path}"))
@@ -43,7 +48,11 @@ async fn send_http(method: &str, path: &str, body: Value, bearer: Option<&str>) 
     (status, parsed)
 }
 
-async fn handover_coordinator(name: &str, key: &str, expected_gen: i32) -> (String, String, i32) {
+pub(crate) async fn handover_coordinator(
+    name: &str,
+    key: &str,
+    expected_gen: i32,
+) -> (String, String, i32) {
     let (st, res) = send_http(
         "POST",
         "coordinator/handover",

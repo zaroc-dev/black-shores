@@ -14,8 +14,16 @@ export type Priority = (typeof priorities)[number];
 export type RunProgress = {
   id: string;
   state: string;
-  progress: number;
+  progress: number | null;
   message: string;
+  /** fixture: in-process demo; fake: deterministic leased adapter; real: provider adapter. */
+  adapterOrigin?: 'fixture' | 'fake' | 'real' | null;
+  attempt?: number;
+  /** Why a queued run cannot start yet, for example missing_capability or wake_required. */
+  waitingReason?: string | null;
+  endReason?: string | null;
+  reconciled?: boolean;
+  outputs?: { name: string; digest: string }[];
 };
 
 export type RevisionFile = {

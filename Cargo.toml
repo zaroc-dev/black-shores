@@ -1,3 +1,3 @@
 [workspace]
-members = ["apps/server"]
+members = ["apps/server", "apps/worker", "crates/protocol"]
 resolver = "3"

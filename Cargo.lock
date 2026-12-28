@@ -114,6 +114,8 @@ dependencies = [
  "argon2",
  "axum",
  "base64 0.22.1",
+ "black-shores-protocol",
+ "black-shores-worker",
  "rand 0.8.8",
  "reqwest",
  "serde",
@@ -122,6 +124,28 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tower",
+]
+
+[[package]]
+name = "black-shores-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "black-shores-worker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "black-shores-protocol",
+ "libc",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

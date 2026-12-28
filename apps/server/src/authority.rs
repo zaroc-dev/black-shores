@@ -84,7 +84,7 @@ async fn verify_active_coordinator(tx: &Transaction<'_>, actor: &auth::Actor) ->
     Ok(bound_gen)
 }
 
-async fn require_owner_or_active_coordinator(
+pub(crate) async fn require_owner_or_active_coordinator(
     tx: &Transaction<'_>,
     actor: &auth::Actor,
 ) -> Result<()> {

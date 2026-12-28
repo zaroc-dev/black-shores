@@ -245,6 +245,15 @@ export type SubmitReviewCommand = {
   feedback: string;
 };
 
+export type RunControlCommand = {
+  idempotencyKey: string;
+  expectedVersion: number;
+  issueId: string;
+  issueKey: string;
+  runId: string;
+  action: 'stop' | 'retry' | 'reconcile';
+};
+
 export type CompleteIssueCommand = {
   idempotencyKey: string;
   expectedVersion: number;
@@ -437,6 +446,8 @@ export interface DataSource {
   assignIssue(cmd: AssignIssueCommand): Promise<Issue>;
   submitReview(cmd: SubmitReviewCommand): Promise<Issue>;
   completeIssue(cmd: CompleteIssueCommand): Promise<Issue>;
+  /** Stop, retry or reconcile a leased run (API only). */
+  controlRun?(cmd: RunControlCommand): Promise<void>;
   createProject(cmd: CreateProjectCommand): Promise<Project>;
   updateProject(cmd: UpdateProjectCommand): Promise<Project>;
   archiveProject(cmd: ProjectLifecycleCommand): Promise<Project>;

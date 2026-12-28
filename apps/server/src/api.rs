@@ -241,6 +241,7 @@ pub fn router() -> Router {
     app.merge(crate::knowledge::routes())
         .merge(crate::learnings::routes())
         .merge(crate::skills::routes())
+        .merge(crate::worker::routes())
 }
 
 /// Every route, including readiness, behind the authentication guard.
@@ -452,21 +453,7 @@ async fn revision(Path(id): Path<String>) -> Reply {
 }
 
 async fn run(Path(id): Path<String>) -> Reply {
-    one(
-        "SELECT jsonb_build_object('run',(SELECT jsonb_build_object('id',id,'state',state,
-            'progress',CASE WHEN state='succeeded' THEN 100 ELSE
-            least(95,greatest(0,floor(extract(epoch
-            FROM now()-started_at)*50))) END,
-            'message',CASE WHEN state='succeeded' THEN 'Ready for review' ELSE 'Building fixture'
-            END)
-            FROM run
-            WHERE issue_id=$1
-            ORDER BY started_at DESC LIMIT 1))
-            FROM issue_json
-            WHERE id=$1",
-        &id,
-    )
-    .await
+    crate::worker::issue_run(&id).await.map(Json)
 }
 
 async fn issue_artifacts(Path(id): Path<String>) -> Reply {
